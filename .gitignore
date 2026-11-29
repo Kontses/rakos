@@ -1,8 +1,8 @@
 # Compiled binaries
-dist/
+/dist/
 *.exe
-secmind
-secmind-linux-*
+/secmind
+/secmind-linux-*
 
 # Local SQLite engagement databases
 *.db

@@ -118,6 +118,7 @@ DROP VIEW IF EXISTS v_findings;
 CREATE VIEW v_findings AS
 SELECT
     f.id AS finding_id,
+    e.id AS edge_id,
     f.label AS title,
     COALESCE(json_extract(f.properties_json, '$.severity'), 'info') AS severity,
     COALESCE(json_extract(f.properties_json, '$.detector_id'), '') AS detector_id,

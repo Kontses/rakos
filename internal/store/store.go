@@ -80,6 +80,7 @@ type CredentialRow struct {
 // FindingRow αντιστοιχεί σε εγγραφή της προβολής v_findings.
 type FindingRow struct {
 	FindingID       string
+	EdgeID          string
 	Title           string
 	Severity        string
 	DetectorID      string
@@ -89,6 +90,17 @@ type FindingRow struct {
 	MatchedAt       string
 	EvidenceSources string
 	LastSeen        string
+}
+
+// PivotOpportunity περιγράφει host όπου υπάρχει credential αλλά δεν έχουμε ακόμα shell (access_level = NONE).
+type PivotOpportunity struct {
+	HostID      string
+	HostLabel   string
+	CredID      string
+	CredLabel   string
+	AuthTarget  string
+	AuthStatus  string
+	OpenService string
 }
 
 // CoverageGapRow αντιστοιχεί σε εγγραφή της προβολής v_coverage_gaps.
@@ -337,7 +349,7 @@ func (s *Store) ListCredentials(ctx context.Context) ([]CredentialRow, error) {
 // ListFindings διαβάζει την προβολή v_findings.
 func (s *Store) ListFindings(ctx context.Context) ([]FindingRow, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT finding_id, title, severity, detector_id, status, target_type, target_label, matched_at, evidence_sources, last_seen
+		`SELECT finding_id, edge_id, title, severity, detector_id, status, target_type, target_label, matched_at, evidence_sources, last_seen
 		 FROM v_findings ORDER BY title`,
 	)
 	if err != nil {
@@ -348,10 +360,53 @@ func (s *Store) ListFindings(ctx context.Context) ([]FindingRow, error) {
 	var out []FindingRow
 	for rows.Next() {
 		var f FindingRow
-		if err := rows.Scan(&f.FindingID, &f.Title, &f.Severity, &f.DetectorID, &f.Status, &f.TargetType, &f.TargetLabel, &f.MatchedAt, &f.EvidenceSources, &f.LastSeen); err != nil {
+		if err := rows.Scan(&f.FindingID, &f.EdgeID, &f.Title, &f.Severity, &f.DetectorID, &f.Status, &f.TargetType, &f.TargetLabel, &f.MatchedAt, &f.EvidenceSources, &f.LastSeen); err != nil {
 			return nil, err
 		}
 		out = append(out, f)
+	}
+	return out, rows.Err()
+}
+
+// ListPivotOpportunities εντοπίζει hosts όπου έχουμε valid/discovered credential
+// αλλά δεν έχουμε αποκτήσει ακόμα πρόσβαση/shell (access_level = 'NONE').
+func (s *Store) ListPivotOpportunities(ctx context.Context) ([]PivotOpportunity, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT DISTINCT
+			h.id AS host_id,
+			h.label AS host_label,
+			c.id AS cred_id,
+			c.label AS cred_label,
+			tgt.label AS auth_target,
+			ea.status AS auth_status,
+			COALESCE((
+				SELECT GROUP_CONCAT(svc.label, ', ')
+				FROM edges es
+				JOIN nodes svc ON svc.id = es.target_id
+				WHERE es.source_id = h.id AND es.relation_type = 'EXPOSES'
+			), '') AS open_services
+		FROM edges ea
+		JOIN nodes c ON c.id = ea.source_id AND c.type = 'CREDENTIAL'
+		JOIN nodes tgt ON tgt.id = ea.target_id
+		LEFT JOIN edges es_parent ON es_parent.target_id = tgt.id AND es_parent.relation_type = 'EXPOSES'
+		JOIN nodes h ON h.type = 'HOST' AND (h.id = tgt.id OR h.id = es_parent.source_id)
+		WHERE ea.relation_type = 'AUTHENTICATES_TO'
+		  AND ea.status NOT IN ('FALSE_POSITIVE', 'OUT_OF_SCOPE')
+		  AND COALESCE(json_extract(h.properties_json, '$.access_level'), 'NONE') = 'NONE'
+		ORDER BY h.label, c.label
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []PivotOpportunity
+	for rows.Next() {
+		var p PivotOpportunity
+		if err := rows.Scan(&p.HostID, &p.HostLabel, &p.CredID, &p.CredLabel, &p.AuthTarget, &p.AuthStatus, &p.OpenService); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
 	}
 	return out, rows.Err()
 }
