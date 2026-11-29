@@ -1,0 +1,50 @@
+{
+  "commandline": "ffuf -u http://10.10.10.5:8080/FUZZ -H 'Host: api.corp.local' -of json -o web/ffuf.json",
+  "time": "2026-11-29T12:10:00Z",
+  "config": {
+    "method": "GET",
+    "headers": {
+      "Host": "api.corp.local"
+    }
+  },
+  "results": [
+    {
+      "status": 200,
+      "length": 512,
+      "words": 40,
+      "lines": 12,
+      "content-type": "application/json",
+      "redirectlocation": "",
+      "url": "http://10.10.10.5:8080/api/v1/users/101?sort=asc&active=1",
+      "host": "api.corp.local"
+    },
+    {
+      "status": 500,
+      "length": 1280,
+      "words": 95,
+      "lines": 25,
+      "content-type": "application/json",
+      "redirectlocation": "",
+      "url": "http://10.10.10.5:8080/api/v1/users/102?active=1&sort=asc",
+      "host": "api.corp.local"
+    },
+    {
+      "status": 401,
+      "length": 180,
+      "words": 15,
+      "lines": 4,
+      "content-type": "application/json",
+      "redirectlocation": "",
+      "url": "http://10.10.10.5:8080/api/v1/admin/tokens",
+      "host": "api.corp.local"
+    },
+    {"status": 403, "length": 162, "url": "http://10.10.10.5:8080/internal_a", "host": "api.corp.local"},
+    {"status": 403, "length": 162, "url": "http://10.10.10.5:8080/internal_b", "host": "api.corp.local"},
+    {"status": 403, "length": 162, "url": "http://10.10.10.5:8080/internal_c", "host": "api.corp.local"},
+    {"status": 403, "length": 162, "url": "http://10.10.10.5:8080/internal_d", "host": "api.corp.local"},
+    {"status": 403, "length": 162, "url": "http://10.10.10.5:8080/internal_e", "host": "api.corp.local"},
+    {"status": 403, "length": 162, "url": "http://10.10.10.5:8080/internal_f", "host": "api.corp.local"},
+    {"status": 403, "length": 162, "url": "http://10.10.10.5:8080/internal_g", "host": "api.corp.local"},
+    {"status": 403, "length": 162, "url": "http://10.10.10.5:8080/internal_h", "host": "api.corp.local"}
+  ]
+}

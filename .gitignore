@@ -1,0 +1,15 @@
+# Compiled binaries
+dist/
+*.exe
+secmind
+secmind-linux-*
+
+# Local SQLite engagement databases
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+
+# IDE & OS files
+.DS_Store
+Thumbs.db

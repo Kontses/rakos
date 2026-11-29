@@ -1,0 +1,379 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"net/url"
+	"strings"
+
+	"github.com/tas/secmind/internal/model"
+	_ "modernc.org/sqlite"
+)
+
+// Store διαχειρίζεται τη σύνδεση με τη SQLite βάση του engagement.
+type Store struct {
+	db   *sql.DB
+	path string
+}
+
+// StoredNode αναπαριστά έναν αποθηκευμένο κόμβο από τον πίνακα nodes.
+type StoredNode struct {
+	ID           string
+	Type         model.NodeType
+	CanonicalKey string
+	Label        string
+	Properties   map[string]any
+	FirstSeen    string
+	LastSeen     string
+}
+
+// StoredEdge αναπαριστά μια αποθηκευμένη ακμή από τον πίνακα edges.
+type StoredEdge struct {
+	ID           string
+	SourceID     string
+	TargetID     string
+	RelationType model.RelationType
+	Status       model.EdgeStatus
+	StatusRank   int
+	Confidence   int
+	Properties   map[string]any
+	FirstSeen    string
+	LastSeen     string
+}
+
+// GraphStats συγκεντρώνει βασικά στατιστικά του γραφήματος.
+type GraphStats struct {
+	NodesByType   map[string]int
+	EdgesByStatus map[string]int
+	TotalNodes    int
+	TotalEdges    int
+	TotalEvidence int
+}
+
+// HostSummary αντιστοιχεί σε εγγραφή της προβολής v_hosts.
+type HostSummary struct {
+	HostID       string
+	IPOrName     string
+	OS           string
+	AccessLevel  string
+	VHosts       string
+	OpenServices int
+	FirstSeen    string
+	LastSeen     string
+}
+
+// CredentialRow αντιστοιχεί σε εγγραφή της προβολής v_credentials.
+type CredentialRow struct {
+	CredID               string
+	Scope                string
+	Username             string
+	SecretType           string
+	SecretValue          string
+	AuthenticatedTargets string
+	LeakedFrom           string
+	FirstSeen            string
+	LastSeen             string
+}
+
+// FindingRow αντιστοιχεί σε εγγραφή της προβολής v_findings.
+type FindingRow struct {
+	FindingID       string
+	Title           string
+	Severity        string
+	DetectorID      string
+	Status          string
+	TargetType      string
+	TargetLabel     string
+	MatchedAt       string
+	EvidenceSources string
+	LastSeen        string
+}
+
+// CoverageGapRow αντιστοιχεί σε εγγραφή της προβολής v_coverage_gaps.
+type CoverageGapRow struct {
+	NodeID       string
+	NodeType     string
+	Label        string
+	CanonicalKey string
+	FirstSeen    string
+	LastSeen     string
+}
+
+// Open ανοίγει (ή δημιουργεί) τη SQLite βάση με WAL mode, busy_timeout και foreign keys,
+// και εφαρμόζει το σχήμα των 5 πινάκων και 4 Views.
+func Open(dbPath string) (*Store, error) {
+	dsn := buildDSN(dbPath)
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, fmt.Errorf("άνοιγμα SQLite σύνδεσης: %w", err)
+	}
+
+	// Σειριοποίηση συνδέσεων εντός της ίδιας διεργασίας για αποφυγή SQLITE_BUSY,
+	// ενώ εξωτερικοί αναγνώστες (π.χ. DB Browser / MCP) διαβάζουν παράλληλα μέσω WAL.
+	db.SetMaxOpenConns(1)
+
+	pragmas := []string{
+		"PRAGMA foreign_keys = ON;",
+		"PRAGMA busy_timeout = 5000;",
+	}
+	if !isMemoryPath(dbPath) {
+		pragmas = append(pragmas, "PRAGMA journal_mode = WAL;", "PRAGMA synchronous = NORMAL;")
+	}
+	for _, p := range pragmas {
+		if _, err := db.Exec(p); err != nil {
+			_ = db.Close()
+			return nil, fmt.Errorf("εκτέλεση %s: %w", p, err)
+		}
+	}
+
+	if _, err := db.Exec(SchemaSQL); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("εφαρμογή SQLite schema: %w", err)
+	}
+
+	return &Store{db: db, path: dbPath}, nil
+}
+
+func isMemoryPath(p string) bool {
+	trimmed := strings.TrimSpace(p)
+	return trimmed == ":memory:" || strings.Contains(trimmed, "mode=memory")
+}
+
+func buildDSN(dbPath string) string {
+	if isMemoryPath(dbPath) {
+		return dbPath
+	}
+	params := url.Values{}
+	params.Add("_pragma", "busy_timeout(5000)")
+	params.Add("_pragma", "foreign_keys(1)")
+	params.Add("_pragma", "journal_mode(WAL)")
+	params.Add("_pragma", "synchronous(NORMAL)")
+	if strings.Contains(dbPath, "?") {
+		return dbPath + "&" + params.Encode()
+	}
+	return dbPath + "?" + params.Encode()
+}
+
+// DB επιστρέφει τον υποκείμενο *sql.DB για ατομικά transactions στον Graph Engine.
+func (s *Store) DB() *sql.DB {
+	return s.db
+}
+
+// Close κλείνει με ασφάλεια τη σύνδεση στη SQLite.
+func (s *Store) Close() error {
+	if s == nil || s.db == nil {
+		return nil
+	}
+	return s.db.Close()
+}
+
+// Stats επιστρέφει συγκεντρωτικά μετρικά του γραφήματος.
+func (s *Store) Stats(ctx context.Context) (GraphStats, error) {
+	stats := GraphStats{
+		NodesByType:   make(map[string]int),
+		EdgesByStatus: make(map[string]int),
+	}
+
+	rows, err := s.db.QueryContext(ctx, `SELECT type, COUNT(*) FROM nodes GROUP BY type`)
+	if err != nil {
+		return stats, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var t string
+		var c int
+		if err := rows.Scan(&t, &c); err != nil {
+			return stats, err
+		}
+		stats.NodesByType[t] = c
+		stats.TotalNodes += c
+	}
+	if err := rows.Err(); err != nil {
+		return stats, err
+	}
+
+	eRows, err := s.db.QueryContext(ctx, `SELECT status, COUNT(*) FROM edges GROUP BY status`)
+	if err != nil {
+		return stats, err
+	}
+	defer eRows.Close()
+	for eRows.Next() {
+		var st string
+		var c int
+		if err := eRows.Scan(&st, &c); err != nil {
+			return stats, err
+		}
+		stats.EdgesByStatus[st] = c
+		stats.TotalEdges += c
+	}
+	if err := eRows.Err(); err != nil {
+		return stats, err
+	}
+
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM evidence`).Scan(&stats.TotalEvidence); err != nil {
+		return stats, err
+	}
+
+	return stats, nil
+}
+
+// GetNodeByCanonicalKey ανακτά έναν κόμβο βάσει του canonical_key του.
+func (s *Store) GetNodeByCanonicalKey(ctx context.Context, key string) (*StoredNode, error) {
+	var n StoredNode
+	var rawProps string
+	var nodeType string
+	err := s.db.QueryRowContext(ctx,
+		`SELECT id, type, canonical_key, label, properties_json, first_seen, last_seen
+		 FROM nodes WHERE canonical_key = ?`, key,
+	).Scan(&n.ID, &nodeType, &n.CanonicalKey, &n.Label, &rawProps, &n.FirstSeen, &n.LastSeen)
+	if err != nil {
+		return nil, err
+	}
+	n.Type = model.NodeType(nodeType)
+	n.Properties = make(map[string]any)
+	_ = json.Unmarshal([]byte(rawProps), &n.Properties)
+	return &n, nil
+}
+
+// ListNodesByType επιστρέφει όλους τους κόμβους συγκεκριμένου τύπου.
+func (s *Store) ListNodesByType(ctx context.Context, nodeType model.NodeType) ([]StoredNode, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT id, type, canonical_key, label, properties_json, first_seen, last_seen
+		 FROM nodes WHERE type = ? ORDER BY canonical_key`, string(nodeType),
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var result []StoredNode
+	for rows.Next() {
+		var n StoredNode
+		var rawProps, t string
+		if err := rows.Scan(&n.ID, &t, &n.CanonicalKey, &n.Label, &rawProps, &n.FirstSeen, &n.LastSeen); err != nil {
+			return nil, err
+		}
+		n.Type = model.NodeType(t)
+		n.Properties = make(map[string]any)
+		_ = json.Unmarshal([]byte(rawProps), &n.Properties)
+		result = append(result, n)
+	}
+	return result, rows.Err()
+}
+
+// ListEdges επιστρέφει όλες τις ακμές του γραφήματος.
+func (s *Store) ListEdges(ctx context.Context) ([]StoredEdge, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT id, source_id, target_id, relation_type, status, status_rank, confidence, properties_json, first_seen, last_seen
+		 FROM edges ORDER BY id`,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var result []StoredEdge
+	for rows.Next() {
+		var e StoredEdge
+		var rel, st, rawProps string
+		if err := rows.Scan(&e.ID, &e.SourceID, &e.TargetID, &rel, &st, &e.StatusRank, &e.Confidence, &rawProps, &e.FirstSeen, &e.LastSeen); err != nil {
+			return nil, err
+		}
+		e.RelationType = model.RelationType(rel)
+		e.Status = model.EdgeStatus(st)
+		e.Properties = make(map[string]any)
+		_ = json.Unmarshal([]byte(rawProps), &e.Properties)
+		result = append(result, e)
+	}
+	return result, rows.Err()
+}
+
+// ListHostSummaries διαβάζει την προβολή v_hosts.
+func (s *Store) ListHostSummaries(ctx context.Context) ([]HostSummary, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT host_id, ip_or_name, os, access_level, vhosts, open_services, first_seen, last_seen
+		 FROM v_hosts ORDER BY ip_or_name`,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []HostSummary
+	for rows.Next() {
+		var h HostSummary
+		if err := rows.Scan(&h.HostID, &h.IPOrName, &h.OS, &h.AccessLevel, &h.VHosts, &h.OpenServices, &h.FirstSeen, &h.LastSeen); err != nil {
+			return nil, err
+		}
+		out = append(out, h)
+	}
+	return out, rows.Err()
+}
+
+// ListCredentials διαβάζει την προβολή v_credentials (με τα πλήρη μυστικά για τον αναλυτή).
+func (s *Store) ListCredentials(ctx context.Context) ([]CredentialRow, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT cred_id, scope, username, secret_type, secret_value, authenticated_targets, leaked_from, first_seen, last_seen
+		 FROM v_credentials ORDER BY scope, username`,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []CredentialRow
+	for rows.Next() {
+		var c CredentialRow
+		if err := rows.Scan(&c.CredID, &c.Scope, &c.Username, &c.SecretType, &c.SecretValue, &c.AuthenticatedTargets, &c.LeakedFrom, &c.FirstSeen, &c.LastSeen); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+// ListFindings διαβάζει την προβολή v_findings.
+func (s *Store) ListFindings(ctx context.Context) ([]FindingRow, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT finding_id, title, severity, detector_id, status, target_type, target_label, matched_at, evidence_sources, last_seen
+		 FROM v_findings ORDER BY title`,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []FindingRow
+	for rows.Next() {
+		var f FindingRow
+		if err := rows.Scan(&f.FindingID, &f.Title, &f.Severity, &f.DetectorID, &f.Status, &f.TargetType, &f.TargetLabel, &f.MatchedAt, &f.EvidenceSources, &f.LastSeen); err != nil {
+			return nil, err
+		}
+		out = append(out, f)
+	}
+	return out, rows.Err()
+}
+
+// ListCoverageGaps διαβάζει την προβολή v_coverage_gaps.
+func (s *Store) ListCoverageGaps(ctx context.Context) ([]CoverageGapRow, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT node_id, node_type, label, canonical_key, first_seen, last_seen
+		 FROM v_coverage_gaps ORDER BY canonical_key`,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []CoverageGapRow
+	for rows.Next() {
+		var g CoverageGapRow
+		if err := rows.Scan(&g.NodeID, &g.NodeType, &g.Label, &g.CanonicalKey, &g.FirstSeen, &g.LastSeen); err != nil {
+			return nil, err
+		}
+		out = append(out, g)
+	}
+	return out, rows.Err()
+}

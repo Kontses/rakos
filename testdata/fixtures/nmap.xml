@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE nmaprun>
+<nmaprun scanner="nmap" args="nmap -sC -sV -O -oX scans/nmap.xml 10.10.10.0/24" start="1732880000" version="7.94">
+  <host starttime="1732880001" endtime="1732880045">
+    <status state="up" reason="arp-response" reason_ttl="0"/>
+    <address addr="10.10.10.5" addrtype="ipv4"/>
+    <address addr="00:50:56:BF:4D:12" addrtype="mac" vendor="VMware"/>
+    <hostnames>
+      <hostname name="api.corp.local" type="user"/>
+      <hostname name="admin.corp.local" type="PTR"/>
+    </hostnames>
+    <ports>
+      <port protocol="tcp" portid="22">
+        <state state="open" reason="syn-ack" reason_ttl="64"/>
+        <service name="ssh" product="OpenSSH" version="8.9p1 Ubuntu" extrainfo="Ubuntu Linux; protocol 2.0"/>
+        <script id="ssh-hostkey" output="256 SHA256:abc123def456hostkeyfp (ED25519)"/>
+      </port>
+      <port protocol="tcp" portid="445">
+        <state state="open" reason="syn-ack" reason_ttl="64"/>
+        <service name="microsoft-ds" product="Samba smbd" version="4.15.13"/>
+      </port>
+      <port protocol="tcp" portid="8080">
+        <state state="open" reason="syn-ack" reason_ttl="64"/>
+        <service name="http" product="nginx" version="1.24.0"/>
+      </port>
+      <port protocol="tcp" portid="3306">
+        <state state="closed" reason="reset" reason_ttl="64"/>
+        <service name="mysql"/>
+      </port>
+    </ports>
+    <os>
+      <osmatch name="Linux 5.15 - 6.1" accuracy="96"/>
+    </os>
+    <hostscript>
+      <script id="smb2-security-mode" output="2:1:0: Message signing enabled but not required"/>
+    </hostscript>
+  </host>
+  <host starttime="1732880046" endtime="1732880047">
+    <status state="down" reason="no-response" reason_ttl="0"/>
+    <address addr="10.10.10.99" addrtype="ipv4"/>
+  </host>
+</nmaprun>

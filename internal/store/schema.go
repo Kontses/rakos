@@ -1,0 +1,163 @@
+package store
+
+// SchemaSQL περιέχει τους 5 βασικούς πίνακες γραφήματος, τα ευρετήρια (indexes)
+// και τα 4 αναγνώσιμα SQLite Views για άμεση επιθεώρηση της βάσης από τον χρήστη.
+const SchemaSQL = `
+CREATE TABLE IF NOT EXISTS nodes (
+    id TEXT PRIMARY KEY,
+    type TEXT NOT NULL CHECK(type IN ('HOST','VHOST','SERVICE','ENDPOINT','CREDENTIAL','FINDING','ARTIFACT')),
+    canonical_key TEXT NOT NULL UNIQUE,
+    label TEXT NOT NULL,
+    properties_json TEXT NOT NULL DEFAULT '{}',
+    first_seen TEXT NOT NULL,
+    last_seen TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_nodes_type ON nodes(type);
+
+CREATE TABLE IF NOT EXISTS aliases (
+    alias_type TEXT NOT NULL,
+    alias_value TEXT NOT NULL,
+    node_id TEXT NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+    PRIMARY KEY (alias_type, alias_value)
+);
+
+CREATE INDEX IF NOT EXISTS idx_aliases_node_id ON aliases(node_id);
+
+CREATE TABLE IF NOT EXISTS edges (
+    id TEXT PRIMARY KEY,
+    source_id TEXT NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+    target_id TEXT NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+    relation_type TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'DISCOVERED' CHECK(status IN ('DISCOVERED','IN_PROGRESS','VERIFIED','FALSE_POSITIVE','OUT_OF_SCOPE')),
+    status_rank INTEGER NOT NULL DEFAULT 1,
+    confidence INTEGER NOT NULL DEFAULT 50,
+    properties_json TEXT NOT NULL DEFAULT '{}',
+    first_seen TEXT NOT NULL,
+    last_seen TEXT NOT NULL,
+    UNIQUE(source_id, target_id, relation_type)
+);
+
+CREATE INDEX IF NOT EXISTS idx_edges_source ON edges(source_id, relation_type);
+CREATE INDEX IF NOT EXISTS idx_edges_target ON edges(target_id, relation_type);
+CREATE INDEX IF NOT EXISTS idx_edges_status ON edges(status);
+
+CREATE TABLE IF NOT EXISTS evidence (
+    id TEXT PRIMARY KEY,
+    source_tool TEXT NOT NULL,
+    raw_file_path TEXT NOT NULL DEFAULT '',
+    sha256_hash TEXT NOT NULL DEFAULT '',
+    last_offset INTEGER NOT NULL DEFAULT 0,
+    ingested_at TEXT NOT NULL,
+    notes TEXT NOT NULL DEFAULT ''
+);
+
+CREATE INDEX IF NOT EXISTS idx_evidence_sha256 ON evidence(sha256_hash);
+CREATE INDEX IF NOT EXISTS idx_evidence_filepath ON evidence(raw_file_path);
+
+CREATE TABLE IF NOT EXISTS edge_evidence (
+    edge_id TEXT NOT NULL REFERENCES edges(id) ON DELETE CASCADE,
+    evidence_id TEXT NOT NULL REFERENCES evidence(id) ON DELETE CASCADE,
+    observed_at TEXT NOT NULL,
+    PRIMARY KEY (edge_id, evidence_id)
+);
+
+-- ============================================================================
+-- Προβολές Χρήστη (Human-Readable SQLite Views)
+-- ============================================================================
+
+DROP VIEW IF EXISTS v_hosts;
+CREATE VIEW v_hosts AS
+SELECT
+    h.id AS host_id,
+    h.label AS ip_or_name,
+    COALESCE(json_extract(h.properties_json, '$.os'), '') AS os,
+    COALESCE(json_extract(h.properties_json, '$.access_level'), 'NONE') AS access_level,
+    COALESCE((
+        SELECT GROUP_CONCAT(vh.label, ', ')
+        FROM edges e_vh
+        JOIN nodes vh ON vh.id = e_vh.source_id
+        WHERE e_vh.target_id = h.id AND e_vh.relation_type = 'RESOLVES_TO'
+    ), '') AS vhosts,
+    (
+        SELECT COUNT(*)
+        FROM edges e_svc
+        WHERE e_svc.source_id = h.id AND e_svc.relation_type = 'EXPOSES'
+    ) AS open_services,
+    h.first_seen,
+    h.last_seen
+FROM nodes h
+WHERE h.type = 'HOST';
+
+DROP VIEW IF EXISTS v_credentials;
+CREATE VIEW v_credentials AS
+SELECT
+    c.id AS cred_id,
+    COALESCE(json_extract(c.properties_json, '$.scope'), 'local') AS scope,
+    COALESCE(json_extract(c.properties_json, '$.username'), c.label) AS username,
+    COALESCE(json_extract(c.properties_json, '$.secret_type'), '') AS secret_type,
+    COALESCE(json_extract(c.properties_json, '$.secret_value'), '') AS secret_value,
+    COALESCE((
+        SELECT GROUP_CONCAT(tgt.label || ' [' || ea.status || ']', ', ')
+        FROM edges ea
+        JOIN nodes tgt ON tgt.id = ea.target_id
+        WHERE ea.source_id = c.id AND ea.relation_type = 'AUTHENTICATES_TO'
+    ), '') AS authenticated_targets,
+    COALESCE((
+        SELECT GROUP_CONCAT(src.label, ', ')
+        FROM edges el
+        JOIN nodes src ON src.id = el.target_id
+        WHERE el.source_id = c.id AND el.relation_type = 'LEAKED_FROM'
+    ), '') AS leaked_from,
+    c.first_seen,
+    c.last_seen
+FROM nodes c
+WHERE c.type = 'CREDENTIAL';
+
+DROP VIEW IF EXISTS v_findings;
+CREATE VIEW v_findings AS
+SELECT
+    f.id AS finding_id,
+    f.label AS title,
+    COALESCE(json_extract(f.properties_json, '$.severity'), 'info') AS severity,
+    COALESCE(json_extract(f.properties_json, '$.detector_id'), '') AS detector_id,
+    e.status AS status,
+    t.type AS target_type,
+    t.label AS target_label,
+    COALESCE(json_extract(f.properties_json, '$.matched_at'), '') AS matched_at,
+    COALESCE((
+        SELECT GROUP_CONCAT(DISTINCT ev.source_tool || ':' || CASE WHEN ev.raw_file_path != '' THEN ev.raw_file_path ELSE 'manual' END)
+        FROM edge_evidence ee
+        JOIN evidence ev ON ev.id = ee.evidence_id
+        WHERE ee.edge_id = e.id
+    ), '') AS evidence_sources,
+    e.last_seen
+FROM edges e
+JOIN nodes f ON f.id = e.target_id AND f.type = 'FINDING'
+JOIN nodes t ON t.id = e.source_id
+WHERE e.relation_type = 'HAS_FINDING';
+
+DROP VIEW IF EXISTS v_coverage_gaps;
+CREATE VIEW v_coverage_gaps AS
+SELECT
+    n.id AS node_id,
+    n.type AS node_type,
+    n.label AS label,
+    n.canonical_key AS canonical_key,
+    n.first_seen,
+    n.last_seen
+FROM nodes n
+WHERE n.type IN ('SERVICE', 'ENDPOINT')
+  AND NOT EXISTS (
+      SELECT 1 FROM edges ef
+      WHERE ef.source_id = n.id AND ef.relation_type = 'HAS_FINDING'
+  )
+  AND NOT EXISTS (
+      SELECT 1 FROM edges ep
+      WHERE ep.source_id = n.id AND ep.relation_type = 'HAS_ENDPOINT'
+  )
+  AND NOT EXISTS (
+      SELECT 1 FROM edges es
+      WHERE es.target_id = n.id AND es.status IN ('VERIFIED', 'FALSE_POSITIVE', 'OUT_OF_SCOPE')
+  );
+`
