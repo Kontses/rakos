@@ -40,14 +40,16 @@
    * Αριθμητικά segments και UUIDs σε paths συμπτύσσονται (`/api/users/102` -> `/api/users/{int}`, `/items/550e8400-...` -> `/items/{uuid}`).
    * Στο `properties_json` του κόμβου `ENDPOINT` διατηρείται bounded λίστα `samples_by_status` (έως 5 πραγματικά URLs ανά HTTP status code) ώστε να μη χάνεται ποτέ το ακριβές URI που έδωσε π.χ. `500` ή `200`.
 
-#### Μορφή Κανονικών Κλειδιών (`canonical_key`)
+#### Μορφή Κανονικών Κλειδιών (`canonical_key` — Ontology v2)
 | Node Type | Μορφή `canonical_key` | Παράδειγμα |
 | :--- | :--- | :--- |
 | `HOST` | `host:{ip_or_uid}` | `host:10.10.10.5` |
 | `VHOST` | `vhost:{lowercase_fqdn}` | `vhost:app.corp.local` |
-| `SERVICE` | `svc:{host_key}:{proto}:{port}` | `svc:host:10.10.10.5:tcp:445` |
+| `SUBNET` | `subnet:{normalized_cidr}` | `subnet:172.16.10.0/24` |
+| `SERVICE` | `svc:{host_key}:{proto}:{port}[:local]` | `svc:host:10.10.10.5:tcp:3306:local` |
 | `ENDPOINT` | `ep:{svc_key}:{vhost_or_ip}:{method}:{norm_path}` | `ep:svc:host:10.10.10.5:tcp:443:app.corp.local:GET:/api/users/{int}?active` |
-| `CREDENTIAL` | `cred:{scope}:{username}:{secret_fp}` | `cred:corp.local:jdoe:a94a8fe5` |
+| `IDENTITY` | `ident:{scope}:{username}` | `ident:corp.local:jdoe` |
+| `SECRET` | `sec:{type_or_hash}:{sha256_fp}` | `sec:hash:9f86d081884c7d65` |
 | `FINDING` | `find:{target_key}:{detector_id}` | `find:svc:host:10.10.10.5:tcp:445:smb-signing-disabled` |
 | `ARTIFACT` | `art:{sha256_or_slug}` | `art:e3b0c44298fc1c14` |
 
@@ -81,9 +83,10 @@
 
 ### Προβολές Χρήστη (Human-Readable SQLite Views)
 Για άμεση επιθεώρηση της `engagement.db` από τον αναλυτή (π.χ. μέσω DB Browser for SQLite, DBeaver ή CLI):
-* `v_hosts`: Συγκεντρωτική εικόνα κάθε host (IP, OS, `access_level`, συνδεδεμένα VHosts, πλήθος ανοιχτών services & findings).
-* `v_credentials`: Όλα τα credentials καθαρά σε στήλες (`cred_id`, `scope`, `username`, `secret_type`, `secret_value`, πού διέρρευσαν, πού έχουν επιβεβαιωθεί).
-* `v_findings`: Όλα τα ευρήματα με `severity`, `status`, target κόμβο και τις πηγές τεκμηρίωσης (`evidence` files).
+* `v_hosts`: Συγκεντρωτική εικόνα κάθε host (IP, OS, `access_level`, συνδεδεμένα VHosts, πλήθος ανοιχτών services).
+* `v_credentials`: Ενοποιημένη εικόνα `IDENTITY` + `SECRET` (`cred_id`, `scope`, `username`, `secret_type` με `[CRACKED]`, `secret_value` / `cleartext_value`, `authenticated_targets`, `failed_targets` από `AUTH_FAILED_ON`, `leaked_from`).
+* `v_findings`: Όλα τα ευρήματα με `category` (`VULN`, `PRIVESC`, `AD_ABUSE`, `MISCONFIG`), `severity`, `status`, target κόμβο και τις πηγές τεκμηρίωσης (`evidence` files).
+* `v_pivots`: Εσωτερικά υποδίκτυα (`SUBNET`), μέσω ποιου gateway `HOST` είναι προσβάσιμα (`REACHABLE_VIA`), `tool` (`ligolo-ng`/`chisel`/`ssh`), `interface`/`proxy` και πλήθος συνδεδεμένων hosts (`IN_SUBNET`).
 * `v_coverage_gaps`: Ανοιχτές υπηρεσίες και endpoints που βρίσκονται ακόμα σε `DISCOVERED` χωρίς συσχετισμένα ευρήματα ή περαιτέρω έλεγχο.
 
 ---

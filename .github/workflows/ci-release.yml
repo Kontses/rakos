@@ -1,0 +1,50 @@
+name: CI & Cross-Platform Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  test-and-build:
+    runs-on: ubuntu-latest
+    env:
+      GOTOOLCHAIN: auto
+      CGO_ENABLED: "0"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: stable
+
+      - name: Run full test suite
+        run: go test -v ./...
+
+      - name: Build static binaries (Linux amd64/arm64 & Windows amd64)
+        run: |
+          mkdir -p dist
+          GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o dist/secmind-linux-amd64 ./cmd/secmind
+          GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o dist/secmind-linux-arm64 ./cmd/secmind
+          GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o dist/secmind-windows-amd64.exe ./cmd/secmind
+          sha256sum dist/* > dist/SHA256SUMS.txt
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: secmind-binaries
+          path: dist/*
+
+      - name: Publish GitHub Release on version tags
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true

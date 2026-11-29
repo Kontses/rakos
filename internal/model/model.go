@@ -2,34 +2,54 @@ package model
 
 import "time"
 
-// NodeType ορίζει τους επιτρεπτούς τύπους κόμβων στο γράφημα του SecMind.
+// NodeType ορίζει τους επιτρεπτούς τύπους κόμβων στο γράφημα του SecMind (Ontology v2).
 type NodeType string
 
 const (
 	NodeHost       NodeType = "HOST"
 	NodeVHost      NodeType = "VHOST"
+	NodeSubnet     NodeType = "SUBNET"
 	NodeService    NodeType = "SERVICE"
 	NodeEndpoint   NodeType = "ENDPOINT"
-	NodeCredential NodeType = "CREDENTIAL"
+	NodeIdentity   NodeType = "IDENTITY"
+	NodeSecret     NodeType = "SECRET"
+	NodeCredential NodeType = "CREDENTIAL" // Διατηρείται για συμβατότητα (v0.1–v0.4)
 	NodeFinding    NodeType = "FINDING"
 	NodeArtifact   NodeType = "ARTIFACT"
+)
+
+// FindingCategory κατηγοριοποιεί τα ευρήματα χωρίς διάσπαση του κόμβου FINDING.
+type FindingCategory string
+
+const (
+	CategoryVuln      FindingCategory = "VULN"
+	CategoryPrivEsc   FindingCategory = "PRIVESC"
+	CategoryADAbuse   FindingCategory = "AD_ABUSE"
+	CategoryMisconfig FindingCategory = "MISCONFIG"
 )
 
 // RelationType ορίζει τους τύπους ακμών (σχέσεων) ανάμεσα στους κόμβους.
 type RelationType string
 
 const (
-	RelResolvesTo      RelationType = "RESOLVES_TO"      // VHOST -> HOST
-	RelExposes         RelationType = "EXPOSES"          // HOST -> SERVICE
-	RelServesVHost     RelationType = "SERVES_VHOST"     // SERVICE -> VHOST
-	RelHasEndpoint     RelationType = "HAS_ENDPOINT"     // SERVICE -> ENDPOINT
-	RelHasFinding      RelationType = "HAS_FINDING"      // HOST|SERVICE|ENDPOINT|VHOST -> FINDING
-	RelAuthenticatesTo RelationType = "AUTHENTICATES_TO" // CREDENTIAL -> SERVICE|HOST
-	RelLeakedFrom      RelationType = "LEAKED_FROM"      // CREDENTIAL -> ARTIFACT|ENDPOINT|FINDING
-	RelHasArtifact     RelationType = "HAS_ARTIFACT"     // HOST|SERVICE|ENDPOINT -> ARTIFACT
+	RelResolvesTo        RelationType = "RESOLVES_TO"         // VHOST -> HOST
+	RelInSubnet          RelationType = "IN_SUBNET"           // HOST -> SUBNET
+	RelReachableVia      RelationType = "REACHABLE_VIA"       // SUBNET -> HOST (pivot gateway)
+	RelExposes           RelationType = "EXPOSES"             // HOST -> SERVICE
+	RelServesVHost       RelationType = "SERVES_VHOST"        // SERVICE -> VHOST
+	RelHasEndpoint       RelationType = "HAS_ENDPOINT"        // SERVICE -> ENDPOINT
+	RelHasFinding        RelationType = "HAS_FINDING"         // HOST|SERVICE|ENDPOINT|VHOST|IDENTITY -> FINDING
+	RelBelongsTo         RelationType = "BELONGS_TO"          // SECRET -> IDENTITY
+	RelAuthenticatesTo   RelationType = "AUTHENTICATES_TO"    // SECRET|CREDENTIAL -> SERVICE|HOST (valid login)
+	RelAuthFailedOn      RelationType = "AUTH_FAILED_ON"      // SECRET|CREDENTIAL -> SERVICE|HOST (failed login)
+	RelHasAccess         RelationType = "HAS_ACCESS"          // IDENTITY -> HOST (active shell/access)
+	RelCanAccessResource RelationType = "CAN_ACCESS_RESOURCE" // IDENTITY -> ENDPOINT|ARTIFACT (share/db ACLs)
+	RelLeakedFrom        RelationType = "LEAKED_FROM"         // SECRET|CREDENTIAL -> ARTIFACT|ENDPOINT|FINDING
+	RelHasArtifact       RelationType = "HAS_ARTIFACT"        // HOST|SERVICE|ENDPOINT -> ARTIFACT
+	RelDerivedFrom       RelationType = "DERIVED_FROM"        // FINDING -> ARTIFACT (Tier 3 promotion)
 )
 
-// EdgeStatus αναπαριστά την κατάσταση επαλήθευσης μιας ακμής ή ευρήματος.
+// EdgeStatus αναπαριστά την κατάσταση επαλήθευσης μιας ακμής ή ευρήματος (State Precedence Lattice).
 type EdgeStatus string
 
 const (
@@ -82,7 +102,7 @@ func ResolveStateTransition(current EdgeStatus, incoming EdgeStatus, isManual bo
 	return current
 }
 
-// AliasType κατηγοριοποιεί τα αναγνωριστικά/ψευδώνυμα ενός κόμβου HOST.
+// AliasType κατηγοριοποιεί τα αναγνωριστικά/ψευδώνυμα ενός κόμβου HOST ή SECRET.
 type AliasType string
 
 const (
@@ -90,6 +110,7 @@ const (
 	AliasMAC        AliasType = "mac"
 	AliasSSHHostKey AliasType = "ssh_hostkey"
 	AliasSMBGUID    AliasType = "smb_guid"
+	AliasSecretHash AliasType = "secret_hash" // Επιτρέπει O(1) εύρεση SECRET από hashcat.potfile!
 	AliasCustom     AliasType = "custom"
 )
 

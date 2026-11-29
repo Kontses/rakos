@@ -10,11 +10,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tas/secmind/internal/canon"
-	"github.com/tas/secmind/internal/engine"
-	"github.com/tas/secmind/internal/mcp"
-	"github.com/tas/secmind/internal/model"
-	"github.com/tas/secmind/internal/store"
+	"github.com/Kontses/SecMind/internal/canon"
+	"github.com/Kontses/SecMind/internal/engine"
+	"github.com/Kontses/SecMind/internal/mcp"
+	"github.com/Kontses/SecMind/internal/model"
+	"github.com/Kontses/SecMind/internal/store"
 )
 
 type rpcOut struct {

@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tas/secmind/internal/canon"
-	"github.com/tas/secmind/internal/model"
+	"github.com/Kontses/SecMind/internal/canon"
+	"github.com/Kontses/SecMind/internal/model"
 )
 
 // ResolveTargetKey δέχεται είτε node ID (π.χ. "svc_..."), είτε canonical_key,
@@ -48,8 +48,15 @@ func (e *Engine) ResolveTargetKey(ctx context.Context, input string) (string, er
 		return canon.HostKey(normIP), nil
 	}
 
-	// 4. Αν έχει ήδη γνωστό prefix (host:, vhost:, svc:, ep:, cred:, find:, art:).
-	for _, p := range []string{"host:", "vhost:", "svc:", "ep:", "cred:", "find:", "art:"} {
+	// 4. Αν είναι CIDR (π.χ. 172.16.10.0/24).
+	if strings.Contains(trimmed, "/") {
+		if subKey, _, cErr := canon.SubnetKey(trimmed); cErr == nil {
+			return subKey, nil
+		}
+	}
+
+	// 5. Αν έχει ήδη γνωστό prefix (host:, vhost:, subnet:, svc:, ep:, ident:, sec:, cred:, find:, art:).
+	for _, p := range []string{"host:", "vhost:", "subnet:", "svc:", "ep:", "ident:", "sec:", "cred:", "find:", "art:"} {
 		if strings.HasPrefix(trimmed, p) {
 			return trimmed, nil
 		}
@@ -113,9 +120,9 @@ func (e *Engine) SetStatusByID(ctx context.Context, id string, newStatus model.E
 func (e *Engine) SetHostAccessLevel(ctx context.Context, hostRef string, level string) error {
 	upperLvl := strings.ToUpper(strings.TrimSpace(level))
 	switch upperLvl {
-	case "NONE", "USER", "ADMIN":
+	case "NONE", "USER", "USER_SHELL", "ADMIN", "LOCAL_ADMIN", "ROOT", "SYSTEM", "SYSTEM_ROOT":
 	default:
-		return fmt.Errorf("μη έγκυρο access_level %q (επιτρεπτά: NONE, USER, ADMIN)", level)
+		return fmt.Errorf("μη έγκυρο access_level %q (επιτρεπτά: NONE, USER_SHELL, LOCAL_ADMIN, SYSTEM_ROOT, USER, ADMIN)", level)
 	}
 
 	hostKey, err := e.ResolveTargetKey(ctx, hostRef)

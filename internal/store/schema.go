@@ -1,11 +1,11 @@
 package store
 
-// SchemaSQL περιέχει τους 5 βασικούς πίνακες γραφήματος, τα ευρετήρια (indexes)
-// και τα 4 αναγνώσιμα SQLite Views για άμεση επιθεώρηση της βάσης από τον χρήστη.
+// SchemaSQL περιέχει τους 5 βασικούς πίνακες γραφήματος (Ontology v2), τα ευρετήρια (indexes)
+// και τα 5 αναγνώσιμα SQLite Views για άμεση επιθεώρηση της βάσης από τον χρήστη.
 const SchemaSQL = `
 CREATE TABLE IF NOT EXISTS nodes (
     id TEXT PRIMARY KEY,
-    type TEXT NOT NULL CHECK(type IN ('HOST','VHOST','SERVICE','ENDPOINT','CREDENTIAL','FINDING','ARTIFACT')),
+    type TEXT NOT NULL CHECK(type IN ('HOST','VHOST','SUBNET','SERVICE','ENDPOINT','IDENTITY','SECRET','CREDENTIAL','FINDING','ARTIFACT')),
     canonical_key TEXT NOT NULL UNIQUE,
     label TEXT NOT NULL,
     properties_json TEXT NOT NULL DEFAULT '{}',
@@ -63,7 +63,7 @@ CREATE TABLE IF NOT EXISTS edge_evidence (
 );
 
 -- ============================================================================
--- Προβολές Χρήστη (Human-Readable SQLite Views)
+-- Προβολές Χρήστη (Human-Readable SQLite Views — Ontology v2)
 -- ============================================================================
 
 DROP VIEW IF EXISTS v_hosts;
@@ -91,6 +91,68 @@ WHERE h.type = 'HOST';
 
 DROP VIEW IF EXISTS v_credentials;
 CREATE VIEW v_credentials AS
+-- 1. Ontology v2: Κόμβοι SECRET συνδεδεμένοι (ή ασύνδετοι) με IDENTITY
+SELECT
+    s.id AS cred_id,
+    COALESCE(json_extract(idn.properties_json, '$.scope'), json_extract(s.properties_json, '$.scope'), 'local') AS scope,
+    COALESCE(json_extract(idn.properties_json, '$.username'), idn.label, json_extract(s.properties_json, '$.username'), '(unassigned)') AS username,
+    CASE
+        WHEN json_extract(s.properties_json, '$.cracked') = 1
+        THEN COALESCE(json_extract(s.properties_json, '$.secret_type'), 'hash') || ' [CRACKED]'
+        ELSE COALESCE(json_extract(s.properties_json, '$.secret_type'), '')
+    END AS secret_type,
+    COALESCE(
+        NULLIF(json_extract(s.properties_json, '$.cleartext_value'), ''),
+        COALESCE(json_extract(s.properties_json, '$.secret_value'), '')
+    ) AS secret_value,
+    COALESCE((
+        SELECT GROUP_CONCAT(tgt.label || ' [' || ea.status || ']', ', ')
+        FROM edges ea
+        JOIN nodes tgt ON tgt.id = ea.target_id
+        WHERE ea.source_id = s.id AND ea.relation_type = 'AUTHENTICATES_TO'
+    ), '') AS authenticated_targets,
+    COALESCE((
+        SELECT GROUP_CONCAT(ftgt.label, ', ')
+        FROM edges ef
+        JOIN nodes ftgt ON ftgt.id = ef.target_id
+        WHERE ef.source_id = s.id AND ef.relation_type = 'AUTH_FAILED_ON'
+    ), '') AS failed_targets,
+    COALESCE((
+        SELECT GROUP_CONCAT(src.label, ', ')
+        FROM edges el
+        JOIN nodes src ON src.id = el.target_id
+        WHERE el.source_id = s.id AND el.relation_type = 'LEAKED_FROM'
+    ), '') AS leaked_from,
+    s.first_seen,
+    s.last_seen
+FROM nodes s
+LEFT JOIN edges eb ON eb.source_id = s.id AND eb.relation_type = 'BELONGS_TO'
+LEFT JOIN nodes idn ON idn.id = eb.target_id AND idn.type = 'IDENTITY'
+WHERE s.type = 'SECRET'
+
+UNION ALL
+
+-- 2. Ταυτότητες (IDENTITY) που βρέθηκαν χωρίς ακόμα κάποιο SECRET (π.χ. Kerbrute / RID cycling)
+SELECT
+    idn.id AS cred_id,
+    COALESCE(json_extract(idn.properties_json, '$.scope'), 'local') AS scope,
+    COALESCE(json_extract(idn.properties_json, '$.username'), idn.label) AS username,
+    'identity_only' AS secret_type,
+    '' AS secret_value,
+    '' AS authenticated_targets,
+    '' AS failed_targets,
+    '' AS leaked_from,
+    idn.first_seen,
+    idn.last_seen
+FROM nodes idn
+WHERE idn.type = 'IDENTITY'
+  AND NOT EXISTS (
+      SELECT 1 FROM edges eb WHERE eb.target_id = idn.id AND eb.relation_type = 'BELONGS_TO'
+  )
+
+UNION ALL
+
+-- 3. Συμβατότητα με legacy κόμβους CREDENTIAL (v0.1–v0.4)
 SELECT
     c.id AS cred_id,
     COALESCE(json_extract(c.properties_json, '$.scope'), 'local') AS scope,
@@ -103,6 +165,12 @@ SELECT
         JOIN nodes tgt ON tgt.id = ea.target_id
         WHERE ea.source_id = c.id AND ea.relation_type = 'AUTHENTICATES_TO'
     ), '') AS authenticated_targets,
+    COALESCE((
+        SELECT GROUP_CONCAT(ftgt.label, ', ')
+        FROM edges ef
+        JOIN nodes ftgt ON ftgt.id = ef.target_id
+        WHERE ef.source_id = c.id AND ef.relation_type = 'AUTH_FAILED_ON'
+    ), '') AS failed_targets,
     COALESCE((
         SELECT GROUP_CONCAT(src.label, ', ')
         FROM edges el
@@ -119,6 +187,7 @@ CREATE VIEW v_findings AS
 SELECT
     f.id AS finding_id,
     e.id AS edge_id,
+    COALESCE(json_extract(f.properties_json, '$.category'), 'VULN') AS category,
     f.label AS title,
     COALESCE(json_extract(f.properties_json, '$.severity'), 'info') AS severity,
     COALESCE(json_extract(f.properties_json, '$.detector_id'), '') AS detector_id,
@@ -137,6 +206,26 @@ FROM edges e
 JOIN nodes f ON f.id = e.target_id AND f.type = 'FINDING'
 JOIN nodes t ON t.id = e.source_id
 WHERE e.relation_type = 'HAS_FINDING';
+
+DROP VIEW IF EXISTS v_pivots;
+CREATE VIEW v_pivots AS
+SELECT
+    sub.id AS subnet_id,
+    sub.label AS cidr,
+    COALESCE(gw.label, '') AS via_host,
+    COALESCE(json_extract(er.properties_json, '$.tool'), '') AS pivot_tool,
+    COALESCE(json_extract(er.properties_json, '$.interface'), '') AS tunnel_iface,
+    COALESCE(json_extract(er.properties_json, '$.proxy'), '') AS proxy_url,
+    (
+        SELECT COUNT(*)
+        FROM edges ein
+        WHERE ein.target_id = sub.id AND ein.relation_type = 'IN_SUBNET'
+    ) AS hosts_in_subnet,
+    sub.last_seen
+FROM nodes sub
+LEFT JOIN edges er ON er.source_id = sub.id AND er.relation_type = 'REACHABLE_VIA'
+LEFT JOIN nodes gw ON gw.id = er.target_id
+WHERE sub.type = 'SUBNET';
 
 DROP VIEW IF EXISTS v_coverage_gaps;
 CREATE VIEW v_coverage_gaps AS

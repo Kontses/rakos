@@ -1,4 +1,4 @@
-module github.com/tas/secmind
+module github.com/Kontses/SecMind
 
 go 1.27.4
 

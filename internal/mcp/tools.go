@@ -7,12 +7,12 @@ import (
 	"os"
 	"strings"
 
-	"github.com/tas/secmind/internal/canon"
-	"github.com/tas/secmind/internal/engine"
-	"github.com/tas/secmind/internal/ingest"
-	"github.com/tas/secmind/internal/model"
-	"github.com/tas/secmind/internal/report"
-	"github.com/tas/secmind/internal/store"
+	"github.com/Kontses/SecMind/internal/canon"
+	"github.com/Kontses/SecMind/internal/engine"
+	"github.com/Kontses/SecMind/internal/ingest"
+	"github.com/Kontses/SecMind/internal/model"
+	"github.com/Kontses/SecMind/internal/report"
+	"github.com/Kontses/SecMind/internal/store"
 )
 
 func (s *Server) resolveDBPath(args map[string]any) string {
@@ -89,10 +89,14 @@ func (s *Server) toolDefinitions() []ToolDefinition {
 		},
 		{
 			Name:        "list_findings",
-			Description: "Lists security findings stored in the graph with optional status and severity filters, including target labels and provenance sources.",
+			Description: "Lists security findings stored in the graph with optional category (VULN, PRIVESC, AD_ABUSE, MISCONFIG), status, and severity filters.",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
+					"category": map[string]any{
+						"type":        "string",
+						"description": "Optional category filter: VULN, PRIVESC, AD_ABUSE, MISCONFIG.",
+					},
 					"status": map[string]any{
 						"type":        "string",
 						"description": "Optional status filter: DISCOVERED, IN_PROGRESS, VERIFIED, FALSE_POSITIVE, OUT_OF_SCOPE.",
@@ -126,7 +130,7 @@ func (s *Server) toolDefinitions() []ToolDefinition {
 		},
 		{
 			Name:        "ingest_scan_output",
-			Description: "Deterministically parses and ingests structured tool output files or directories (Nmap -oX XML, ffuf -of json, Nuclei -jsonl, NetExec/CrackMapExec logs) into the SQLite graph with SHA-256/offset idempotency.",
+			Description: "Deterministically parses and ingests structured tool output files or directories (Nmap -oX XML, ffuf -of json, Nuclei -jsonl, NetExec logs, Certipy JSON, hashcat.potfile) into the SQLite graph with SHA-256/offset idempotency.",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -163,18 +167,18 @@ func (s *Server) toolDefinitions() []ToolDefinition {
 		},
 		{
 			Name:        "record_analyst_observation",
-			Description: "Records a validated observation, triage status transition (VERIFIED, FALSE_POSITIVE, OUT_OF_SCOPE, IN_PROGRESS), or host access_level change (NONE, USER, ADMIN) with full provenance.",
+			Description: "Records observations, status transitions, shell access, network pivot routes, internal-only ports, or raw artifact attachments/promotions with full provenance.",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
 					"action": map[string]any{
 						"type":        "string",
-						"description": "One of: add_note, set_status, set_host_access.",
-						"enum":        []string{"add_note", "set_status", "set_host_access"},
+						"description": "One of: add_note, set_status, set_host_access, add_pivot, add_local_port, attach_artifact, promote_artifact.",
+						"enum":        []string{"add_note", "set_status", "set_host_access", "add_pivot", "add_local_port", "attach_artifact", "promote_artifact"},
 					},
 					"target": map[string]any{
 						"type":        "string",
-						"description": "For add_note / set_host_access: target IP, FQDN, node ID, or canonical_key.",
+						"description": "Target IP, FQDN, node ID, or canonical_key.",
 					},
 					"target_id": map[string]any{
 						"type":        "string",
@@ -182,15 +186,19 @@ func (s *Server) toolDefinitions() []ToolDefinition {
 					},
 					"title": map[string]any{
 						"type":        "string",
-						"description": "For add_note: concise finding or observation title.",
+						"description": "For add_note / promote_artifact: concise finding title.",
+					},
+					"category": map[string]any{
+						"type":        "string",
+						"description": "For add_note / promote_artifact: VULN, PRIVESC, AD_ABUSE, MISCONFIG.",
 					},
 					"severity": map[string]any{
 						"type":        "string",
-						"description": "For add_note: info, low, medium, high, critical.",
+						"description": "For add_note / promote_artifact: info, low, medium, high, critical.",
 					},
 					"details": map[string]any{
 						"type":        "string",
-						"description": "For add_note / set_status: technical evidence or justification.",
+						"description": "Technical evidence, reproduction steps, or justification.",
 					},
 					"status": map[string]any{
 						"type":        "string",
@@ -198,7 +206,47 @@ func (s *Server) toolDefinitions() []ToolDefinition {
 					},
 					"access_level": map[string]any{
 						"type":        "string",
-						"description": "For set_host_access: NONE, USER, ADMIN.",
+						"description": "For set_host_access: NONE, USER_SHELL, LOCAL_ADMIN, SYSTEM_ROOT.",
+					},
+					"subnet": map[string]any{
+						"type":        "string",
+						"description": "For add_pivot: internal CIDR (e.g. 172.16.10.0/24).",
+					},
+					"via": map[string]any{
+						"type":        "string",
+						"description": "For add_pivot (gateway host IP) or set_host_access (protocol: ssh/winrm/rdp).",
+					},
+					"tool": map[string]any{
+						"type":        "string",
+						"description": "For add_pivot: ligolo-ng, chisel, ssh.",
+					},
+					"interface": map[string]any{
+						"type":        "string",
+						"description": "For add_pivot: tunnel interface (e.g. ligolo0).",
+					},
+					"proxy": map[string]any{
+						"type":        "string",
+						"description": "For add_pivot: proxy URL (e.g. socks5://127.0.0.1:1080).",
+					},
+					"port": map[string]any{
+						"type":        "integer",
+						"description": "For add_local_port: local TCP/UDP port number.",
+					},
+					"service": map[string]any{
+						"type":        "string",
+						"description": "For add_local_port: service name (e.g. mysql, http-internal).",
+					},
+					"path": map[string]any{
+						"type":        "string",
+						"description": "For attach_artifact: file path on disk (e.g. loot/linpeas.txt).",
+					},
+					"kind": map[string]any{
+						"type":        "string",
+						"description": "For attach_artifact: linpeas, winpeas, bloodhound, config, keepass, history, flag, loot.",
+					},
+					"artifact_ref": map[string]any{
+						"type":        "string",
+						"description": "For promote_artifact: artifact ID (art_...), canonical key, or filename.",
 					},
 					"db_path": dbPathProp,
 				},
@@ -294,10 +342,15 @@ func (s *Server) handleOverview(ctx context.Context, args map[string]any) (any, 
 	if err != nil {
 		return nil, err
 	}
+	pivotRoutes, err := st.ListPivots(ctx)
+	if err != nil {
+		return nil, err
+	}
 
 	return map[string]any{
 		"stats":                     stats,
 		"hosts":                     hosts,
+		"pivot_routes":              pivotRoutes,
 		"credentials":               creds,
 		"pivot_opportunities_count": len(pivots),
 		"coverage_gaps_count":       len(gaps),
@@ -358,6 +411,7 @@ func (s *Server) handleCoverageGaps(ctx context.Context, args map[string]any) (a
 }
 
 func (s *Server) handleListFindings(ctx context.Context, args map[string]any) (any, error) {
+	catFilter := strings.ToUpper(stringArg(args, "category"))
 	statusFilter := strings.ToUpper(stringArg(args, "status"))
 	sevFilter := strings.ToLower(stringArg(args, "severity"))
 	limit := intArg(args, "limit", 40, 1, 100)
@@ -375,6 +429,9 @@ func (s *Server) handleListFindings(ctx context.Context, args map[string]any) (a
 
 	var filtered []store.FindingRow
 	for _, f := range all {
+		if catFilter != "" && !strings.EqualFold(f.Category, catFilter) {
+			continue
+		}
 		if statusFilter != "" && !strings.EqualFold(f.Status, statusFilter) {
 			continue
 		}
@@ -537,9 +594,14 @@ func (s *Server) handleRecordObservation(ctx context.Context, args map[string]an
 		if err != nil {
 			return nil, err
 		}
+		cat := strings.ToUpper(stringArg(args, "category"))
+		if cat == "" {
+			cat = "VULN"
+		}
 		slug := canon.DeterministicID("obs", title)
 		findKey := canon.FindingKey(targetKey, slug)
 		props := map[string]any{
+			"category":    cat,
 			"detector_id": "mcp-observation",
 			"severity":    sev,
 			"matched_at":  target,
@@ -608,10 +670,16 @@ func (s *Server) handleRecordObservation(ctx context.Context, args map[string]an
 	case "set_host_access":
 		target := stringArg(args, "target")
 		level := strings.ToUpper(stringArg(args, "access_level"))
+		via := stringArg(args, "via")
 		if target == "" || level == "" {
 			return nil, fmt.Errorf("το set_host_access απαιτεί 'target' και 'access_level'")
 		}
-		if err := eng.SetHostAccessLevel(ctx, target, level); err != nil {
+		if err := eng.AddAccess(ctx, engine.AccessSpec{
+			HostRef: target,
+			Level:   level,
+			Via:     via,
+			Notes:   stringArg(args, "details"),
+		}); err != nil {
 			return nil, err
 		}
 		return map[string]any{
@@ -620,8 +688,61 @@ func (s *Server) handleRecordObservation(ctx context.Context, args map[string]an
 			"access_level": level,
 		}, nil
 
+	case "add_pivot":
+		subID, err := eng.AddPivotRoute(ctx, engine.PivotSpec{
+			SubnetCIDR: stringArg(args, "subnet"),
+			ViaHostRef: stringArg(args, "via"),
+			Tool:       stringArg(args, "tool"),
+			Interface:  stringArg(args, "interface"),
+			ProxyURL:   stringArg(args, "proxy"),
+			Notes:      stringArg(args, "details"),
+		})
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"status": "recorded", "subnet_id": subID}, nil
+
+	case "add_local_port":
+		port := intArg(args, "port", 0, 0, 65535)
+		svcID, err := eng.AddLocalPort(ctx, engine.LocalPortSpec{
+			HostRef:     stringArg(args, "target"),
+			Port:        port,
+			ServiceName: stringArg(args, "service"),
+			Notes:       stringArg(args, "details"),
+		})
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"status": "recorded", "service_id": svcID}, nil
+
+	case "attach_artifact":
+		artID, evID, err := eng.AttachArtifact(ctx, engine.AttachSpec{
+			FilePath:  stringArg(args, "path"),
+			TargetRef: stringArg(args, "target"),
+			Kind:      stringArg(args, "kind"),
+			Notes:     stringArg(args, "details"),
+		})
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"status": "attached", "artifact_id": artID, "evidence_id": evID}, nil
+
+	case "promote_artifact":
+		findID, err := eng.PromoteArtifactToFinding(ctx, engine.PromoteSpec{
+			ArtifactRef: stringArg(args, "artifact_ref"),
+			TargetRef:   stringArg(args, "target"),
+			Title:       stringArg(args, "title"),
+			Category:    stringArg(args, "category"),
+			Severity:    stringArg(args, "severity"),
+			Details:     stringArg(args, "details"),
+		})
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"status": "promoted", "finding_id": findID}, nil
+
 	default:
-		return nil, fmt.Errorf("μη υποστηριζόμενο action %q (επιτρεπτά: add_note, set_status, set_host_access)", action)
+		return nil, fmt.Errorf("μη υποστηριζόμενο action %q", action)
 	}
 }
 

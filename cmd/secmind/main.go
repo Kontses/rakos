@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/tas/secmind/internal/cli"
+	"github.com/Kontses/SecMind/internal/cli"
 )
 
 func main() {

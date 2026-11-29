@@ -8,7 +8,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/tas/secmind/internal/model"
+	"github.com/Kontses/SecMind/internal/model"
 )
 
 // ContextNode είναι η συμπιεσμένη αναπαράσταση κόμβου για κατανάλωση από MCP / CLI.
@@ -114,9 +114,12 @@ func (e *Engine) TraceSubgraph(
 		cn.Type = model.NodeType(tStr)
 		cn.Properties = make(map[string]any)
 		_ = json.Unmarshal([]byte(rawProps), &cn.Properties)
-		if redactSecrets && cn.Type == model.NodeCredential {
+		if redactSecrets && (cn.Type == model.NodeCredential || cn.Type == model.NodeSecret) {
 			if _, hasSecret := cn.Properties["secret_value"]; hasSecret {
 				cn.Properties["secret_value"] = fmt.Sprintf("[REDACTED:%s]", cn.ID)
+			}
+			if _, hasClear := cn.Properties["cleartext_value"]; hasClear {
+				cn.Properties["cleartext_value"] = fmt.Sprintf("[REDACTED:%s]", cn.ID)
 			}
 		}
 		candidates = append(candidates, cn)
@@ -216,8 +219,11 @@ func scoreContextNode(n ContextNode, rootID string, bestEdgeStatus model.EdgeSta
 	if bestEdgeStatus == model.StatusFalsePositive || bestEdgeStatus == model.StatusOutOfScope {
 		return 5
 	}
-	if bestEdgeStatus == model.StatusVerified || n.Type == model.NodeCredential {
+	if bestEdgeStatus == model.StatusVerified || n.Type == model.NodeCredential || n.Type == model.NodeSecret {
 		return 100
+	}
+	if n.Type == model.NodeSubnet || n.Type == model.NodeIdentity {
+		return 90
 	}
 	if n.Type == model.NodeFinding {
 		sev, _ := n.Properties["severity"].(string)

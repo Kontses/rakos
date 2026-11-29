@@ -8,8 +8,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/tas/secmind/internal/canon"
-	"github.com/tas/secmind/internal/model"
+	"github.com/Kontses/SecMind/internal/canon"
+	"github.com/Kontses/SecMind/internal/model"
 )
 
 var (
@@ -46,7 +46,9 @@ func LooksLikeNetExec(raw []byte) bool {
 	return false
 }
 
-// Parse μετατρέπει έξοδο NetExec / CrackMapExec σε GraphMutations (hosts, VHosts, services, creds, shares & findings).
+// Parse μετατρέπει έξοδο NetExec / CrackMapExec σε Ontology v2 GraphMutations:
+// κόμβοι HOST, VHOST, SERVICE, IDENTITY, SECRET (με AliasSecretHash για potfile correlation!),
+// ακμές AUTHENTICATES_TO, AUTH_FAILED_ON, CAN_ACCESS_RESOURCE και FINDINGs (MISCONFIG).
 func Parse(raw []byte, _ model.SourceMeta) ([]model.GraphMutation, error) {
 	scanner := bufio.NewScanner(bytes.NewReader(raw))
 	scanner.Buffer(make([]byte, 64*1024), 2*1024*1024)
@@ -54,6 +56,7 @@ func Parse(raw []byte, _ model.SourceMeta) ([]model.GraphMutation, error) {
 	var mut model.GraphMutation
 	seenNodes := make(map[string]bool)
 	seenEdges := make(map[string]bool)
+	lastValidIdentByHost := make(map[string]string)
 
 	for scanner.Scan() {
 		cleanLine := strings.TrimSpace(ansiRegex.ReplaceAllString(scanner.Text(), ""))
@@ -97,9 +100,10 @@ func Parse(raw []byte, _ model.SourceMeta) ([]model.GraphMutation, error) {
 				CanonicalKey: svcKey,
 				Label:        fmt.Sprintf("%s:%d/tcp (%s)", ip, portNum, svcName),
 				Properties: map[string]any{
-					"port":    portNum,
-					"proto":   "tcp",
-					"service": svcName,
+					"port":     portNum,
+					"proto":    "tcp",
+					"service":  svcName,
+					"exposure": "EXTERNAL",
 				},
 			})
 		}
@@ -116,10 +120,15 @@ func Parse(raw []byte, _ model.SourceMeta) ([]model.GraphMutation, error) {
 			parseBannerLine(&mut, seenNodes, seenEdges, hostKey, ip, nbName, strings.TrimSpace(body[3:]))
 
 		case strings.HasPrefix(body, "[+]"):
-			parseSuccessLine(&mut, seenNodes, seenEdges, svcKey, strings.TrimSpace(body[3:]))
+			if idKey := parseAuthLine(&mut, seenNodes, seenEdges, svcKey, strings.TrimSpace(body[3:]), true); idKey != "" {
+				lastValidIdentByHost[hostKey] = idKey
+			}
+
+		case strings.HasPrefix(body, "[-]"):
+			_ = parseAuthLine(&mut, seenNodes, seenEdges, svcKey, strings.TrimSpace(body[3:]), false)
 
 		case protoMod == "SMB":
-			parseShareLine(&mut, seenNodes, seenEdges, svcKey, ip, body)
+			parseShareLine(&mut, seenNodes, seenEdges, svcKey, ip, body, lastValidIdentByHost[hostKey])
 		}
 	}
 
@@ -139,7 +148,6 @@ func parseBannerLine(
 	seenEdges map[string]bool,
 	hostKey, ip, nbName, banner string,
 ) {
-	// Αγνοούμε απλά ενημερωτικά μηνύματα όπως "Enumerated shares".
 	if !strings.Contains(banner, "(") {
 		return
 	}
@@ -163,7 +171,6 @@ func parseBannerLine(
 		})
 	}
 
-	// Κατασκευή FQDN VHost από (name:APP01) + (domain:corp.local).
 	hostShort := kvPairs["name"]
 	if hostShort == "" && nbName != "" && nbName != "-" && !canon.IsIPAddress(nbName) {
 		hostShort = nbName
@@ -192,7 +199,6 @@ func parseBannerLine(
 		}
 	}
 
-	// Έλεγχος SMB Signing disabled -> ίδιο canonical_key με το Nmap NSE script για αυτόματο M:N provenance!
 	if strings.EqualFold(kvPairs["signing"], "false") {
 		fKey := canon.FindingKey(hostKey, "smb-signing-not-required")
 		if !seenNodes[fKey] {
@@ -202,6 +208,7 @@ func parseBannerLine(
 				CanonicalKey: fKey,
 				Label:        "SMB Message Signing Not Required",
 				Properties: map[string]any{
+					"category":    string(model.CategoryMisconfig),
 					"detector_id": "smb-signing-not-required",
 					"severity":    "medium",
 					"matched_at":  ip,
@@ -226,6 +233,7 @@ func parseBannerLine(
 				CanonicalKey: fKey,
 				Label:        "SMBv1 Protocol Enabled",
 				Properties: map[string]any{
+					"category":    string(model.CategoryMisconfig),
 					"detector_id": "smbv1-enabled",
 					"severity":    "high",
 					"matched_at":  ip,
@@ -242,12 +250,13 @@ func parseBannerLine(
 	}
 }
 
-func parseSuccessLine(
+func parseAuthLine(
 	mut *model.GraphMutation,
 	seenNodes map[string]bool,
 	seenEdges map[string]bool,
 	svcKey, content string,
-) {
+	succeeded bool,
+) string {
 	isPwn3d := false
 	cleaned := content
 	for _, marker := range []string{"(Pwn3d!)", "(pwn3d!)", "(admin)"} {
@@ -257,19 +266,22 @@ func parseSuccessLine(
 		}
 	}
 
+	// Στα αποτυχημένα logins του nxc υπάρχει συχνά "STATUS_LOGON_FAILURE" στο τέλος -> το αφαιρούμε!
+	if !succeeded {
+		if spIdx := strings.Index(cleaned, " STATUS_"); spIdx > 0 {
+			cleaned = strings.TrimSpace(cleaned[:spIdx])
+		}
+	}
+
 	colonIdx := strings.IndexByte(cleaned, ':')
 	if colonIdx <= 0 {
-		return
+		return ""
 	}
 
 	principal := strings.TrimSpace(cleaned[:colonIdx])
 	secret := strings.TrimSpace(cleaned[colonIdx+1:])
-	if principal == "" || secret == "" {
-		return
-	}
-	// Αποφυγή ψευδών matches σε μηνύματα τύπου "Enumerated shares: ...".
-	if strings.Contains(principal, " ") {
-		return
+	if principal == "" || secret == "" || strings.Contains(principal, " ") {
+		return ""
 	}
 
 	scope := "local"
@@ -279,57 +291,93 @@ func parseSuccessLine(
 		username = principal[slashIdx+1:]
 	}
 	if username == "" {
-		return
+		return ""
+	}
+
+	idKey := canon.IdentityKey(scope, username)
+	idLabel := username
+	if scope != "local" {
+		idLabel = scope + `\` + username
+	}
+	if !seenNodes[idKey] {
+		seenNodes[idKey] = true
+		mut.Nodes = append(mut.Nodes, model.NodeInput{
+			Type:         model.NodeIdentity,
+			CanonicalKey: idKey,
+			Label:        idLabel,
+			Properties: map[string]any{
+				"scope":    scope,
+				"username": username,
+			},
+		})
 	}
 
 	secretType := "password"
+	var secAliases []model.AliasInput
 	if ntlmPairRegex.MatchString(secret) || ntlmSingleRegex.MatchString(secret) {
 		secretType = "ntlm_hash"
+		secAliases = append(secAliases, model.AliasInput{
+			Type:  model.AliasSecretHash,
+			Value: canon.NormalizeHashValue(secret),
+		})
 	}
 
-	credKey := canon.CredentialKey(scope, username, secret)
-	label := username
-	if scope != "local" {
-		label = scope + `\` + username
-	}
-
-	if !seenNodes[credKey] {
-		seenNodes[credKey] = true
+	secKey := canon.SecretKey(secretType, secret)
+	if !seenNodes[secKey] {
+		seenNodes[secKey] = true
 		mut.Nodes = append(mut.Nodes, model.NodeInput{
-			Type:         model.NodeCredential,
-			CanonicalKey: credKey,
-			Label:        label,
+			Type:         model.NodeSecret,
+			CanonicalKey: secKey,
+			Label:        fmt.Sprintf("%s (%s)", idLabel, secretType),
 			Properties: map[string]any{
 				"scope":        scope,
 				"username":     username,
 				"secret_type":  secretType,
 				"secret_value": secret,
 			},
+			Aliases: secAliases,
 		})
 	}
 
-	edgeProps := map[string]any{
-		"verified_by": "netexec",
-	}
-	if isPwn3d {
-		edgeProps["pwn3d"] = true
+	addEdgeOnce(mut, seenEdges, model.EdgeInput{
+		SourceKey:  secKey,
+		TargetKey:  idKey,
+		Relation:   model.RelBelongsTo,
+		Status:     model.StatusDiscovered,
+		Confidence: 95,
+	})
+
+	if succeeded {
+		edgeProps := map[string]any{"verified_by": "netexec"}
+		if isPwn3d {
+			edgeProps["pwn3d"] = true
+		}
+		addEdgeOnce(mut, seenEdges, model.EdgeInput{
+			SourceKey:  secKey,
+			TargetKey:  svcKey,
+			Relation:   model.RelAuthenticatesTo,
+			Status:     model.StatusDiscovered,
+			Confidence: 95,
+			Properties: edgeProps,
+		})
+		return idKey
 	}
 
 	addEdgeOnce(mut, seenEdges, model.EdgeInput{
-		SourceKey:  credKey,
+		SourceKey:  secKey,
 		TargetKey:  svcKey,
-		Relation:   model.RelAuthenticatesTo,
+		Relation:   model.RelAuthFailedOn,
 		Status:     model.StatusDiscovered,
 		Confidence: 95,
-		Properties: edgeProps,
 	})
+	return ""
 }
 
 func parseShareLine(
 	mut *model.GraphMutation,
 	seenNodes map[string]bool,
 	seenEdges map[string]bool,
-	svcKey, ip, body string,
+	svcKey, ip, body, activeIdentKey string,
 ) {
 	m := shareLineRegex.FindStringSubmatch(body)
 	if m == nil {
@@ -368,7 +416,18 @@ func parseShareLine(
 		Confidence: 95,
 	})
 
-	// Αν μη-προεπιλεγμένο share έχει δικαίωμα εγγραφής (WRITE), καταγράφεται ως αξιοποιήσιμο εύρημα!
+	// Σύνδεση της ενεργής ταυτότητας χρήστη με το συγκεκριμένο share και τα ακριβή δικαιώματά της!
+	if activeIdentKey != "" {
+		addEdgeOnce(mut, seenEdges, model.EdgeInput{
+			SourceKey:  activeIdentKey,
+			TargetKey:  epKey,
+			Relation:   model.RelCanAccessResource,
+			Status:     model.StatusDiscovered,
+			Confidence: 95,
+			Properties: map[string]any{"permissions": perms},
+		})
+	}
+
 	upperShare := strings.ToUpper(shareName)
 	if strings.Contains(perms, "WRITE") && upperShare != "IPC$" && upperShare != "PRINT$" {
 		fKey := canon.FindingKey(epKey, "writable-smb-share")
@@ -379,6 +438,7 @@ func parseShareLine(
 				CanonicalKey: fKey,
 				Label:        fmt.Sprintf("Writable SMB Share: %s", shareName),
 				Properties: map[string]any{
+					"category":    string(model.CategoryMisconfig),
 					"detector_id": "writable-smb-share",
 					"severity":    "medium",
 					"matched_at":  fmt.Sprintf(`\\%s\%s`, ip, shareName),

@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/fsnotify/fsnotify"
-	"github.com/tas/secmind/internal/ingest"
+	"github.com/Kontses/SecMind/internal/ingest"
 )
 
 // Config παραμετροποιεί τη λειτουργία του παθητικού Directory Watcher.

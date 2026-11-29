@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tas/secmind/internal/model"
-	"github.com/tas/secmind/internal/store"
+	"github.com/Kontses/SecMind/internal/model"
+	"github.com/Kontses/SecMind/internal/store"
 )
 
 // Options καθορίζει τις παραμέτρους εξαγωγής της Markdown αναφοράς.
@@ -45,6 +45,10 @@ func GenerateMarkdown(ctx context.Context, st *store.Store, opts Options) (strin
 		return "", err
 	}
 	creds, err := st.ListCredentials(ctx)
+	if err != nil {
+		return "", err
+	}
+	pivots, err := st.ListPivots(ctx)
 	if err != nil {
 		return "", err
 	}
@@ -128,15 +132,27 @@ func GenerateMarkdown(ctx context.Context, st *store.Store, opts Options) (strin
 		buf.WriteString("\n")
 	}
 
+	if len(pivots) > 0 {
+		buf.WriteString("### 2.1. Τοπολογία Εσωτερικών Υποδικτύων & Διαδρομές Pivoting\n\n")
+		buf.WriteString("| Subnet ID | Υποδίκτυο (CIDR) | Gateway Host | Εργαλείο | Interface | Proxy | Hosts εντός CIDR |\n")
+		buf.WriteString("| :--- | :--- | :--- | :--- | :--- | :--- | :---: |\n")
+		for _, p := range pivots {
+			fmt.Fprintf(&buf, "| `%s` | `%s` | `%s` | `%s` | `%s` | `%s` | %d |\n",
+				p.SubnetID, p.CIDR, orDash(p.ViaHost), orDash(p.PivotTool), orDash(p.TunnelIface), orDash(p.ProxyURL), p.HostsInSubnet)
+		}
+		buf.WriteString("\n")
+	}
+
 	// 3. Αναλυτική Παρουσίαση Ευρημάτων & Provenance
 	buf.WriteString("## 3. Αναλυτικά Ευρήματα & Ιχνηλασιμότητα Πειστηρίων\n\n")
 	if len(activeFindings) == 0 {
 		buf.WriteString("_Δεν βρέθηκαν ευρήματα που να πληρούν τα κριτήρια εξαγωγής._\n\n")
 	} else {
 		for idx, f := range activeFindings {
-			fmt.Fprintf(&buf, "### 3.%d. [%s] %s\n\n", idx+1, strings.ToUpper(normalizeSeverity(f.Severity)), f.Title)
+			catLabel := strings.ToUpper(orDash(f.Category))
+			fmt.Fprintf(&buf, "### 3.%d. [%s | %s] %s\n\n", idx+1, strings.ToUpper(normalizeSeverity(f.Severity)), catLabel, f.Title)
 			fmt.Fprintf(&buf, "- **ID Ευρήματος:** `%s` (Ακμή: `%s`)\n", f.FindingID, f.EdgeID)
-			fmt.Fprintf(&buf, "- **Κατάσταση Επαλήθευσης:** `%s`\n", f.Status)
+			fmt.Fprintf(&buf, "- **Κατηγορία:** `%s` | **Κατάσταση Επαλήθευσης:** `%s`\n", catLabel, f.Status)
 			fmt.Fprintf(&buf, "- **Στόχος (Target):** `%s` (%s)\n", f.TargetLabel, f.TargetType)
 			if f.MatchedAt != "" {
 				fmt.Fprintf(&buf, "- **Σημείο Εντοπισμού (Matched At):** `%s`\n", f.MatchedAt)
@@ -184,16 +200,19 @@ func GenerateMarkdown(ctx context.Context, st *store.Store, opts Options) (strin
 	if len(creds) == 0 {
 		buf.WriteString("_Δεν έχουν καταχωρηθεί διαπιστευτήρια._\n\n")
 	} else {
-		buf.WriteString("| Cred ID | Scope / Domain | Username | Τύπος | Τιμή Μυστικού | Επιβεβαιωμένοι Στόχοι | Πηγή Διαρροής |\n")
-		buf.WriteString("| :--- | :--- | :--- | :--- | :--- | :--- | :--- |\n")
+		buf.WriteString("| Cred/Secret ID | Scope / Domain | Username | Τύπος | Τιμή Μυστικού | Επιβεβαιωμένοι Στόχοι | Αποτυχημένοι Στόχοι | Πηγή Διαρροής |\n")
+		buf.WriteString("| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |\n")
 		for _, c := range creds {
-			secretOut := fmt.Sprintf("[REDACTED:%s]", c.CredID)
-			if opts.IncludeRawSecrets && c.SecretValue != "" {
-				secretOut = c.SecretValue
+			secretOut := "-"
+			if c.SecretValue != "" {
+				secretOut = fmt.Sprintf("[REDACTED:%s]", c.CredID)
+				if opts.IncludeRawSecrets {
+					secretOut = c.SecretValue
+				}
 			}
-			fmt.Fprintf(&buf, "| `%s` | `%s` | `%s` | `%s` | `%s` | %s | %s |\n",
+			fmt.Fprintf(&buf, "| `%s` | `%s` | `%s` | `%s` | `%s` | %s | %s | %s |\n",
 				c.CredID, c.Scope, c.Username, orDash(c.SecretType), mdEscape(secretOut),
-				mdEscape(orDash(c.AuthenticatedTargets)), mdEscape(orDash(c.LeakedFrom)))
+				mdEscape(orDash(c.AuthenticatedTargets)), mdEscape(orDash(c.FailedTargets)), mdEscape(orDash(c.LeakedFrom)))
 		}
 		buf.WriteString("\n")
 	}

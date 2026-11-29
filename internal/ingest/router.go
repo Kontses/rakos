@@ -13,12 +13,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tas/secmind/internal/engine"
-	"github.com/tas/secmind/internal/model"
-	"github.com/tas/secmind/internal/parser/ffuf"
-	"github.com/tas/secmind/internal/parser/netexec"
-	"github.com/tas/secmind/internal/parser/nmap"
-	"github.com/tas/secmind/internal/parser/nuclei"
+	"github.com/Kontses/SecMind/internal/engine"
+	"github.com/Kontses/SecMind/internal/model"
+	"github.com/Kontses/SecMind/internal/parser/certipy"
+	"github.com/Kontses/SecMind/internal/parser/ffuf"
+	"github.com/Kontses/SecMind/internal/parser/netexec"
+	"github.com/Kontses/SecMind/internal/parser/nmap"
+	"github.com/Kontses/SecMind/internal/parser/nuclei"
+	"github.com/Kontses/SecMind/internal/parser/potfile"
 )
 
 var (
@@ -37,6 +39,8 @@ const (
 	FormatFfuf    FileFormat = "ffuf"
 	FormatNuclei  FileFormat = "nuclei"
 	FormatNetExec FileFormat = "netexec"
+	FormatCertipy FileFormat = "certipy"
+	FormatPotfile FileFormat = "potfile"
 )
 
 // FileReport περιγράφει το αποτέλεσμα εισαγωγής ενός μεμονωμένου αρχείου.
@@ -110,10 +114,13 @@ func DetectFormat(path string, raw []byte) (FileFormat, error) {
 			return FormatUnknown, ErrUnsupportedFile
 		}
 
-		// Έλεγχος ενιαίου JSON αντικειμένου (π.χ. ffuf -of json).
+		// Έλεγχος ενιαίου JSON αντικειμένου (π.χ. ffuf -of json ή certipy find -json).
 		if trimmed[0] == '{' {
 			if !json.Valid(trimmed) {
 				return FormatFfuf, ErrFileIncomplete
+			}
+			if certipy.LooksLikeCertipyJSON(trimmed) {
+				return FormatCertipy, nil
 			}
 			var probe map[string]json.RawMessage
 			if err := json.Unmarshal(trimmed, &probe); err == nil {
@@ -127,7 +134,12 @@ func DetectFormat(path string, raw []byte) (FileFormat, error) {
 		}
 	}
 
-	// 3. Έλεγχος NetExec / CrackMapExec text logs (.log, .txt, .nxc, .out).
+	// 3. Έλεγχος hashcat.potfile / john.pot (.potfile, .pot).
+	if potfile.LooksLikePotfile(path, trimmed) {
+		return FormatPotfile, nil
+	}
+
+	// 4. Έλεγχος NetExec / CrackMapExec text logs (.log, .txt, .nxc, .out).
 	if netexec.LooksLikeNetExec(trimmed) {
 		return FormatNetExec, nil
 	}
@@ -200,6 +212,10 @@ func (r *Router) IngestFile(ctx context.Context, filePath string) (FileReport, e
 		res, err = r.eng.IngestStreamingJSONL(ctx, raw, meta, nuclei.Parse)
 	case FormatNetExec:
 		res, err = r.eng.IngestStreamingJSONL(ctx, raw, meta, netexec.Parse)
+	case FormatCertipy:
+		res, err = r.eng.IngestSnapshot(ctx, raw, meta, certipy.Parse)
+	case FormatPotfile:
+		res, err = r.eng.IngestStreamingJSONL(ctx, raw, meta, potfile.Parse)
 	default:
 		return FileReport{FilePath: cleanPath}, ErrUnsupportedFile
 	}
@@ -281,8 +297,12 @@ func extPriority(ext string) int {
 		return 2
 	case ".jsonl":
 		return 3
-	default:
+	case ".log", ".txt", ".nxc":
 		return 4
+	case ".potfile", ".pot":
+		return 5
+	default:
+		return 6
 	}
 }
 

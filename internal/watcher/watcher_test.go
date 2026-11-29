@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tas/secmind/internal/engine"
-	"github.com/tas/secmind/internal/ingest"
-	"github.com/tas/secmind/internal/store"
-	"github.com/tas/secmind/internal/watcher"
+	"github.com/Kontses/SecMind/internal/engine"
+	"github.com/Kontses/SecMind/internal/ingest"
+	"github.com/Kontses/SecMind/internal/store"
+	"github.com/Kontses/SecMind/internal/watcher"
 )
 
 func TestWatcherHandlesPartialWritesAndDynamicSubdirs(t *testing.T) {

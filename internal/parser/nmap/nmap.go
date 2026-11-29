@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/tas/secmind/internal/canon"
-	"github.com/tas/secmind/internal/model"
+	"github.com/Kontses/SecMind/internal/canon"
+	"github.com/Kontses/SecMind/internal/model"
 )
 
 type nmapRun struct {

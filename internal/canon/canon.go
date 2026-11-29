@@ -60,6 +60,17 @@ func VHostKey(fqdn string) string {
 	return "vhost:" + NormalizeFQDN(fqdn)
 }
 
+// SubnetKey κανονικοποιεί ένα CIDR (π.χ. "172.16.10.5/24" -> "172.16.10.0/24")
+// και επιστρέφει ("subnet:172.16.10.0/24", "172.16.10.0/24", nil).
+func SubnetKey(rawCIDR string) (string, string, error) {
+	_, ipNet, err := net.ParseCIDR(strings.TrimSpace(rawCIDR))
+	if err != nil {
+		return "", "", fmt.Errorf("μη έγκυρο CIDR %q: %w", rawCIDR, err)
+	}
+	norm := ipNet.String()
+	return "subnet:" + norm, norm, nil
+}
+
 // ServiceKey επιστρέφει το κανονικό κλειδί υπηρεσίας: "svc:{host_key}:{proto}:{port}".
 func ServiceKey(hostKey, proto string, port int) string {
 	p := strings.ToLower(strings.TrimSpace(proto))
@@ -67,6 +78,15 @@ func ServiceKey(hostKey, proto string, port int) string {
 		p = "tcp"
 	}
 	return fmt.Sprintf("svc:%s:%s:%d", hostKey, p, port)
+}
+
+// LocalServiceKey επιστρέφει κανονικό κλειδί υπηρεσίας λαμβάνοντας υπόψη αν είναι LOCAL_ONLY (127.0.0.1).
+func LocalServiceKey(hostKey, proto string, port int, localOnly bool) string {
+	base := ServiceKey(hostKey, proto, port)
+	if localOnly {
+		return base + ":local"
+	}
+	return base
 }
 
 // NormalizeEndpointPath κανονικοποιεί URL path & query parameters:
@@ -189,7 +209,64 @@ func EndpointKey(serviceKey, vhostOrIP, method, rawURLOrPath string) (string, st
 	return key, normPath
 }
 
-// CredentialKey παράγει κανονικό κλειδί CREDENTIAL χωρίς να εκθέτει το plaintext μυστικό στο κλειδί.
+// IdentityKey παράγει το κανονικό κλειδί κόμβου IDENTITY: "ident:{scope}:{username}".
+func IdentityKey(scope, username string) string {
+	sc := strings.ToLower(strings.TrimSpace(scope))
+	if sc == "" {
+		sc = "local"
+	}
+	user := strings.ToLower(strings.TrimSpace(username))
+	return fmt.Sprintf("ident:%s:%s", sc, user)
+}
+
+// NormalizeHashValue κανονικοποιεί hashes (π.χ. εξάγει το 32-hex NT μέρος από LM:NT
+// ή επιστρέφει lowercase για hex hashes) ώστε το hashcat.potfile να ταιριάζει σε O(1).
+func NormalizeHashValue(rawHash string) string {
+	trimmed := strings.TrimSpace(rawHash)
+	// Αν είναι ζεύγος LM:NT (32:32 hex), το hashcat (-m 1000) γράφει μόνο το NT (δεύτερο μισό) στο potfile!
+	if len(trimmed) == 65 && trimmed[32] == ':' {
+		left, right := trimmed[:32], trimmed[33:]
+		if isHexString(left) && isHexString(right) {
+			return strings.ToLower(right)
+		}
+	}
+	if isHexString(trimmed) {
+		return strings.ToLower(trimmed)
+	}
+	return trimmed
+}
+
+func isHexString(s string) bool {
+	if len(s) == 0 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+			return false
+		}
+	}
+	return true
+}
+
+// SecretKey παράγει κανονικό κλειδί κόμβου SECRET χωρίς έκθεση του plaintext μυστικού στο κλειδί.
+// Για hashes, βασίζεται στο κανονικοποιημένο hash ώστε το potfile να χτυπάει ακριβώς τον ίδιο κόμβο!
+func SecretKey(secretType, rawValue string) string {
+	st := strings.ToLower(strings.TrimSpace(secretType))
+	if st == "" {
+		st = "password"
+	}
+	seed := strings.TrimSpace(rawValue)
+	if strings.Contains(st, "hash") || strings.HasPrefix(st, "ntlm") || strings.HasPrefix(st, "krb5") {
+		seed = NormalizeHashValue(seed)
+		st = "hash"
+	}
+	sum := sha256.Sum256([]byte(st + ":" + seed))
+	fp := hex.EncodeToString(sum[:8])
+	return fmt.Sprintf("sec:%s:%s", st, fp)
+}
+
+// CredentialKey διατηρείται για συμβατότητα (v0.1–v0.4).
 func CredentialKey(scope, username, secretValue string) string {
 	sc := strings.ToLower(strings.TrimSpace(scope))
 	if sc == "" {

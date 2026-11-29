@@ -6,22 +6,24 @@
 
 ---
 
-## 1. Τι Ακριβώς Έχουμε Υλοποιήσει (Milestones 1–4 Ολοκληρωμένα)
+## 1. Τι Ακριβώς Έχουμε Υλοποιήσει (`v0.5.0` — Ontology v2 & 3-Tier Ingestion)
 
-### Πυρήνας Γραφήματος & Αποθήκευσης (Milestone 1)
+### Πυρήνας Γραφήματος & Αποθήκευσης
 * **Pure-Go SQLite Engine (`internal/store`):** Ενσωματωμένη SQLite (`modernc.org/sqlite` με `CGO_ENABLED=0`) σε `WAL` mode για ταυτόχρονη ανάγνωση/εγγραφή χωρίς εξωτερικές υπηρεσίες.
-* **Ευέλικτο Property-Graph Σχήμα (5 Πίνακες):** `nodes`, `aliases`, `edges`, `evidence` και `edge_evidence` (πολλά-προς-πολλά provenance ώστε πολλαπλά εργαλεία να επιβεβαιώνουν την ίδια σχέση με πλήρες ιστορικό SHA-256).
-* **4 Έτοιμα SQLite Views για τον Αναλυτή:** `v_hosts`, `v_credentials`, `v_findings` και `v_coverage_gaps` ώστε να ανοίγεις την `engagement.db` σε οποιονδήποτε SQLite viewer και να βλέπεις καθαρούς πίνακες αντί για ωμά JSON.
+* **Ontology v2 πάνω στους 5 Πίνακες:** Κόμβοι `HOST`, `VHOST`, `SUBNET`, `SERVICE` (με `EXTERNAL` / `LOCAL_ONLY`), `ENDPOINT`, `IDENTITY`, `SECRET`, `FINDING` (`VULN`, `PRIVESC`, `AD_ABUSE`, `MISCONFIG`) και `ARTIFACT`.
+* **5 Έτοιμα SQLite Views για τον Αναλυτή:** `v_hosts`, `v_credentials` (με αυτόματη ένδειξη `[CRACKED]` και στήλη `failed_targets`), `v_findings`, `v_pivots` και `v_coverage_gaps`.
 * **Έξυπνη Κανονικοποίηση & Entity Resolution (`internal/canon`, `internal/engine`):**
   * **Διαχωρισμός `HOST` (IP) και `VHOST` (Domain/FQDN)** μέσω ακμής `RESOLVES_TO` ώστε να μην καταστρέφεται το Virtual Hosting.
   * **Union-Find Host Merge:** Αυτόματη συγχώνευση δύο IPs του ίδιου μηχανήματος μόνο με ισχυρό κλειδί ταυτότητας (`MAC`, `SSH HostKey fingerprint`, `SMB GUID`) ή με ρητή εντολή χρήστη.
   * **Σύμπτυξη Παραμετρικών URLs:** Μετατρέπει `/api/v1/users/101?b=2&a=1` και `/api/v1/users/102?a=1&b=2` στον ίδιο κόμβο `/api/v1/users/{int}?a&b`, διατηρώντας παράλληλα έως 5 πραγματικά URL δείγματα ανά HTTP status code (`samples_by_status`) ώστε να μη χάνεται ποτέ το ακριβές ID που προκάλεσε π.χ. `500 Error`.
 * **State Precedence Lattice:** Αυστηρή ιεραρχία `DISCOVERED (1) < IN_PROGRESS (2) < VERIFIED | FALSE_POSITIVE | OUT_OF_SCOPE (3)`. Κανένα επαναληπτικό scan δεν μπορεί να ακυρώσει ή να υποβαθμίσει ανθρώπινη απόφαση.
-* **4 Καθαροί (Pure) Parsers (`internal/parser`):**
-  * **Nmap XML (`-oX`):** Εξαγωγή hosts, MAC/OS, VHosts, ανοιχτών ports/services, SSH hostkeys και ευρημάτων NSE scripts (π.χ. SMB signing, anonymous FTP).
-  * **ffuf JSON (`-of json`):** Εξαγωγή VHosts (συμπεριλαμβανομένου Host header fuzzing), κανονικοποιημένων endpoints και HTTP status samples.
-  * **Nuclei JSONL (`-jsonl`):** Incremental/streaming ανάγνωση γραμμή-γραμμή μέσω `last_offset` (διαβάζει μόνο τις νέες γραμμές όσο τρέχει το scan).
-  * **NetExec / CrackMapExec Logs (`--log` / `.log`):** Αφαίρεση ANSI χρωμάτων, εξαγωγή OS & domain banners, credentials (passwords & NTLM hashes), `(Pwn3d!)` markers, SMB shares και αυτόματος εντοπισμός writable shares & disabled SMB signing.
+* **6 Tier 1 Parsers & Importers (`internal/parser`, `internal/importer`):**
+  * **Nmap XML (`-oX`):** Εξαγωγή hosts, MAC/OS, VHosts, ανοιχτών ports/services, SSH hostkeys και ευρημάτων NSE scripts.
+  * **ffuf JSON (`-of json`):** Εξαγωγή VHosts, κανονικοποιημένων endpoints και HTTP status samples.
+  * **Nuclei JSONL (`-jsonl`):** Incremental/streaming ανάγνωση γραμμή-γραμμή μέσω `last_offset`.
+  * **NetExec Logs (`--log`):** Αφαίρεση ANSI χρωμάτων, εξαγωγή `IDENTITY` + `SECRET`, ακμών `AUTHENTICATES_TO` / `AUTH_FAILED_ON` και δικαιωμάτων SMB shares ανά χρήστη (`CAN_ACCESS_RESOURCE`).
+  * **Hashcat / John Potfiles (`.potfile`, `.pot`):** Αυτόματη `O(1)` αναβάθμιση υπαρχόντων hashes σε `[CRACKED]` με το αντίστοιχο cleartext.
+  * **Certipy JSON (`-json`) & Scoped NetExec DB (`import-nxc`):** Αυτόματη καταγραφή ευάλωτων ADCS templates (`AD_ABUSE`) και ασφαλής read-only εισαγωγή από βάσεις SQLite του NetExec με φίλτρο `--subnet` / `--host`.
 * **Cycle-Safe Traversal & Context Compression:** Αναδρομικά ερωτήματα `WITH RECURSIVE` με προστασία κύκλων (`visited_path`), ντετερμινιστική βαθμολόγηση κόμβων, σκληρό όριο `max_nodes` (`omitted_summary`) και αυτόματο **Secret Redaction** (`[REDACTED:cred_...]`).
 
 ### Passive Watcher Daemon & Zero-Friction CLI (Milestone 2)
@@ -37,39 +39,41 @@
 
 ---
 
-## 2. Οδηγίες Εγκατάστασης
+## 2. Οδηγίες Εγκατάστασης (Αυτόματη Λήψη Όλων των Requirements)
 
-### Προαπαιτούμενα (για Build από τον Κώδικα)
-* **Go 1.24+** (δεν απαιτείται GCC / CGO — το εκτελέσιμο είναι 100% αυτόνομο).
+Το SecMind είναι γραμμένο σε **100% Pure Go (`CGO_ENABLED=0`)** με κλειδωμένα dependencies στα `go.mod` / `go.sum`. **Δεν χρειάζεται C compiler (`gcc`), Python venv ή εξωτερική εγκατάσταση SQLite** — όλα τα πακέτα κατεβαίνουν και ενσωματώνονται αυτόματα μέσα σε ένα ενιαίο εκτελέσιμο!
 
-### Α. Build & Χρήση σε Windows 11
+### Τρόπος 1 (Προτεινόμενος για Kali Linux): Clone & 1-Click Script
+Το script ελέγχει αν υπάρχει η Go (αν λείπει, την εγκαθιστά μέσω `apt`), κατεβάζει αυτόματα όλα τα dependencies με την ακριβή έκδοση toolchain (`GOTOOLCHAIN=auto`) και εγκαθιστά το `secmind` στο `/usr/local/bin/secmind`:
+```bash
+git clone https://github.com/Kontses/SecMind.git
+cd SecMind
+chmod +x scripts/install.sh
+./scripts/install.sh
+```
+
+### Τρόπος 2 (Προτεινόμενος για Windows 11): Clone & PowerShell Installer
+Κατεβάζει αυτόματα τη Go (αν λείπει, μέσω `winget`), όλες τις βιβλιοθήκες και προσθέτει το `secmind.exe` στο User `PATH`:
 ```powershell
 git clone https://github.com/Kontses/SecMind.git
 cd SecMind
-
-$env:CGO_ENABLED = "0"
-go build -o dist/secmind.exe ./cmd/secmind
-
-# Έλεγχος λειτουργίας
-.\dist\secmind.exe version
+powershell -ExecutionPolicy Bypass -File .\scripts\install.ps1
 ```
 
-### Β. Cross-Compile από Windows & Εγκατάσταση σε Kali Linux
+### Τρόπος 3: Εγκατάσταση με 1 Εντολή (`go install`, αν έχεις ήδη Go)
+```bash
+GOTOOLCHAIN=auto CGO_ENABLED=0 go install github.com/Kontses/SecMind/cmd/secmind@latest
+```
+
+### Τρόπος 4: Cross-Compile από Windows για Kali Linux (Χωρίς τίποτα εγκατεστημένο στο Kali)
 Από το Windows μηχάνημά σου παράγεις έτοιμο Linux static binary σε 1 δευτερόλεπτο:
 ```powershell
 $env:CGO_ENABLED = "0"
 $env:GOOS = "linux"
 $env:GOARCH = "amd64"
-go build -o dist/secmind-linux-amd64 ./cmd/secmind
+go build -trimpath -ldflags="-s -w" -o dist/secmind-linux-amd64 ./cmd/secmind
 ```
-Στη συνέχεια μεταφέρεις το `dist/secmind-linux-amd64` στο Kali Linux (π.χ. μέσω `scp` / Tailscale / shared folder) και το εγκαθιστάς:
-```bash
-chmod +x secmind-linux-amd64
-sudo mv secmind-linux-amd64 /usr/local/bin/secmind
-
-secmind version
-```
-*(Εναλλακτικά, αν έχεις Go απευθείας στο Kali: `CGO_ENABLED=0 go build -o secmind ./cmd/secmind`)*
+Στη συνέχεια μεταφέρεις απλώς το `dist/secmind-linux-amd64` στο Kali Linux (`/usr/local/bin/secmind`) και τρέχει ακαριαία χωρίς κανένα dependency!
 
 ---
 
@@ -169,12 +173,31 @@ secmind export -o report.md
 secmind export -o verified_report.md --verified-only
 ```
 
+### Βήμα 4β: 3-Tier Εντολές για Ταυτότητες, Pivoting & Raw Artifacts (`v0.5.0`)
+```bash
+# Tier 1: Ασφαλής read-only εισαγωγή από NetExec SQLite DB περιορισμένη αποκλειστικά στο scope σου
+secmind import-nxc ~/.nxc/workspaces/default/smb.db --subnet 10.10.10.0/24
+
+# Tier 2: Καταχώριση ταυτότητας (χωρίς κωδικό ακόμα), μυστικού, πρόσβασης, εσωτερικής πόρτας & διαδρομής Pivot
+secmind add identity --user svc_sql --scope corp.local --source kerbrute
+secmind add secret --type password --value 'Winter2026!' --user jdoe --scope corp.local --failed-on 10.10.10.12
+secmind add access --host 10.10.10.5 --level USER_SHELL --via ssh --user jdoe
+secmind add local-port --host 10.10.10.5 --port 3306 --service mysql
+secmind add pivot --subnet 172.16.10.0/24 --via 10.10.10.5 --tool ligolo-ng --interface ligolo0
+secmind pivots
+
+# Tier 3: Επισύναψη raw αρχείου (με SHA-256) και προαγωγή επιβεβαιωμένου ευρήματος με διατήρηση provenance
+secmind attach loot/diagnostic_collect.txt --target 10.10.10.5 --kind linpeas
+secmind promote diagnostic_collect.txt --title "Local Privilege Escalation via Misconfigured Binary" --category PRIVESC --severity high
+```
+
 ### Βήμα 5: Άμεση Επιθεώρηση της SQLite Βάσης (`engagement.db`)
 Μπορείς να ανοίξεις το `engagement.db` με *DB Browser for SQLite*, *DBeaver* ή `sqlite3`:
 ```sql
 SELECT * FROM v_hosts;
 SELECT * FROM v_credentials;
 SELECT * FROM v_findings;
+SELECT * FROM v_pivots;
 SELECT * FROM v_coverage_gaps;
 ```
 
@@ -233,5 +256,6 @@ go test -v ./...
 - [x] **Milestone 2:** Auto-Detecting Router, `fsnotify` Watcher Daemon με Settling Window & πλήρες Zero-Friction CLI.
 - [x] **Milestone 3:** MCP Server (`secmind mcp` over JSON-RPC stdio) + αυτόματο Skill (`--agy`) για αυτοματοποίηση με το `agy` CLI (Gemini Flash / Ollama) στο Kali.
 - [x] **Milestone 4:** Parser για NetExec (`nxc`) + `secmind export` για αυτόματη παραγωγή Markdown αναφοράς με SHA-256 provenance references.
+- [x] **Milestone 5 (`v0.5.0`):** Ontology v2 (`IDENTITY`, `SECRET`, `SUBNET`, `FINDING.category`) & 3-Tier Ingestion (`potfile`, `Certipy JSON`, scoped `import-nxc`, `add pivot/access/local-port`, `attach` & `promote`).
 
 Για τις εσωτερικές αρχιτεκτονικές προδιαγραφές και τα invariants του συστήματος, δες το [DESIGN.md](DESIGN.md).

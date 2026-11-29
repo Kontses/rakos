@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/tas/secmind/internal/cli"
-	"github.com/tas/secmind/internal/store"
+	"github.com/Kontses/SecMind/internal/cli"
+	"github.com/Kontses/SecMind/internal/store"
 )
 
 func runCLI(t *testing.T, dbPath string, args ...string) string {

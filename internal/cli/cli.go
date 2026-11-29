@@ -16,18 +16,18 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/tas/secmind/internal/canon"
-	"github.com/tas/secmind/internal/engine"
-	"github.com/tas/secmind/internal/ingest"
-	"github.com/tas/secmind/internal/mcp"
-	"github.com/tas/secmind/internal/model"
-	"github.com/tas/secmind/internal/report"
-	"github.com/tas/secmind/internal/store"
-	"github.com/tas/secmind/internal/watcher"
+	"github.com/Kontses/SecMind/internal/canon"
+	"github.com/Kontses/SecMind/internal/engine"
+	"github.com/Kontses/SecMind/internal/ingest"
+	"github.com/Kontses/SecMind/internal/mcp"
+	"github.com/Kontses/SecMind/internal/model"
+	"github.com/Kontses/SecMind/internal/report"
+	"github.com/Kontses/SecMind/internal/store"
+	"github.com/Kontses/SecMind/internal/watcher"
 )
 
 // Version είναι η τρέχουσα έκδοση του εκτελέσιμου SecMind.
-const Version = "0.4.0"
+const Version = "0.5.0"
 
 // App εκτελεί τις εντολές γραμμής εντολών του SecMind.
 type App struct {
@@ -85,6 +85,16 @@ func (a *App) Run(ctx context.Context, args []string) error {
 		return a.cmdSetStatus(ctx, dbPath, model.StatusInProgress, subArgs)
 	case "cred":
 		return a.cmdCredAction(ctx, dbPath, subArgs)
+	case "add":
+		return a.cmdAddDispatcher(ctx, dbPath, subArgs)
+	case "pivots":
+		return a.cmdPivots(ctx, dbPath, subArgs)
+	case "import-nxc":
+		return a.cmdImportNXC(ctx, dbPath, subArgs)
+	case "attach":
+		return a.cmdAttach(ctx, dbPath, subArgs)
+	case "promote":
+		return a.cmdPromote(ctx, dbPath, subArgs)
 	case "note":
 		return a.cmdNote(ctx, dbPath, subArgs)
 	case "host":
@@ -386,10 +396,10 @@ func (a *App) cmdFindings(ctx context.Context, dbPath string, args []string) err
 	}
 
 	tw := tabwriter.NewWriter(a.Out, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "FINDING_ID\tSEVERITY\tSTATUS\tTARGET\tTITLE\tSOURCES")
+	fmt.Fprintln(tw, "FINDING_ID\tCATEGORY\tSEVERITY\tSTATUS\tTARGET\tTITLE\tSOURCES")
 	for _, f := range findings {
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n",
-			f.FindingID, strings.ToUpper(f.Severity), f.Status, f.TargetLabel, f.Title, f.EvidenceSources)
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+			f.FindingID, dashIfEmpty(f.Category), strings.ToUpper(f.Severity), f.Status, f.TargetLabel, f.Title, f.EvidenceSources)
 	}
 	return tw.Flush()
 }
@@ -421,11 +431,11 @@ func (a *App) cmdCreds(ctx context.Context, dbPath string, args []string) error 
 	}
 
 	tw := tabwriter.NewWriter(a.Out, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "CRED_ID\tSCOPE\tUSERNAME\tTYPE\tSECRET_VALUE\tAUTH_TARGETS\tLEAKED_FROM")
+	fmt.Fprintln(tw, "CRED_ID\tSCOPE\tUSERNAME\tTYPE\tSECRET_VALUE\tAUTH_TARGETS\tFAILED_ON\tLEAKED_FROM")
 	for _, c := range creds {
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
-			c.CredID, c.Scope, c.Username, dashIfEmpty(c.SecretType), c.SecretValue,
-			dashIfEmpty(c.AuthenticatedTargets), dashIfEmpty(c.LeakedFrom))
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+			c.CredID, c.Scope, c.Username, dashIfEmpty(c.SecretType), dashIfEmpty(c.SecretValue),
+			dashIfEmpty(c.AuthenticatedTargets), dashIfEmpty(c.FailedTargets), dashIfEmpty(c.LeakedFrom))
 	}
 	return tw.Flush()
 }
@@ -520,100 +530,7 @@ func (a *App) cmdCredAction(ctx context.Context, dbPath string, args []string) e
 	if args[0] != "add" {
 		return fmt.Errorf("άγνωστη υποεντολή cred %q (διαθέσιμες: add, list)", args[0])
 	}
-
-	fs := flag.NewFlagSet("cred add", flag.ContinueOnError)
-	fs.SetOutput(a.Err)
-	user := fs.String("user", "", "όνομα χρήστη (υποχρεωτικό)")
-	secret := fs.String("secret", "", "κωδικός, hash ή token (υποχρεωτικό)")
-	scope := fs.String("scope", "local", "domain ή scope (π.χ. corp.local)")
-	secType := fs.String("type", "password", "τύπος μυστικού (password, ntlm, ssh_key, token)")
-	authTo := fs.String("auth-to", "", "στόχος στον οποίο αυθεντικοποιείται (IP, node ID ή canonical_key)")
-	leakedFrom := fs.String("leaked-from", "", "πηγή διαρροής (node ID, IP ή όνομα αρχείου)")
-	verified := fs.Bool("verified", false, "σήμανση της ακμής AUTHENTICATES_TO ως VERIFIED")
-	note := fs.String("m", "", "σημείωση προέλευσης")
-	if err := fs.Parse(args[1:]); err != nil {
-		return err
-	}
-
-	if strings.TrimSpace(*user) == "" || strings.TrimSpace(*secret) == "" {
-		return errors.New("χρήση: secmind cred add --user <username> --secret <value> [--scope corp.local] [--type password] [--auth-to 10.10.10.5] [--verified]")
-	}
-
-	st, eng, err := openEngine(dbPath)
-	if err != nil {
-		return err
-	}
-	defer st.Close()
-
-	credKey := canon.CredentialKey(*scope, *user, *secret)
-	label := *user
-	if *scope != "" && *scope != "local" {
-		label = fmt.Sprintf("%s\\%s", *scope, *user)
-	}
-
-	var mut model.GraphMutation
-	mut.Nodes = append(mut.Nodes, model.NodeInput{
-		Type:         model.NodeCredential,
-		CanonicalKey: credKey,
-		Label:        label,
-		Properties: map[string]any{
-			"scope":        *scope,
-			"username":     *user,
-			"secret_type":  *secType,
-			"secret_value": *secret,
-		},
-	})
-
-	if strings.TrimSpace(*authTo) != "" {
-		targetKey, err := ensureTargetExistsOrBuild(ctx, st, eng, &mut, *authTo)
-		if err != nil {
-			return err
-		}
-		edgeStatus := model.StatusDiscovered
-		conf := 75
-		if *verified {
-			edgeStatus = model.StatusVerified
-			conf = 100
-		}
-		mut.Edges = append(mut.Edges, model.EdgeInput{
-			SourceKey:  credKey,
-			TargetKey:  targetKey,
-			Relation:   model.RelAuthenticatesTo,
-			Status:     edgeStatus,
-			Confidence: conf,
-		})
-	}
-
-	if strings.TrimSpace(*leakedFrom) != "" {
-		leakKey, err := ensureArtifactOrNode(ctx, st, eng, &mut, *leakedFrom)
-		if err != nil {
-			return err
-		}
-		mut.Edges = append(mut.Edges, model.EdgeInput{
-			SourceKey:  credKey,
-			TargetKey:  leakKey,
-			Relation:   model.RelLeakedFrom,
-			Status:     model.StatusVerified,
-			Confidence: 95,
-		})
-	}
-
-	res, err := eng.ApplyMutations(ctx, []model.GraphMutation{mut}, model.SourceMeta{
-		ToolName: "manual",
-		IsManual: true,
-		Notes:    *note,
-	})
-	if err != nil {
-		return err
-	}
-
-	credNode, _ := st.GetNodeByCanonicalKey(ctx, credKey)
-	credID := credKey
-	if credNode != nil {
-		credID = credNode.ID
-	}
-	fmt.Fprintf(a.Out, "Καταχωρήθηκε credential %s (%s) [evidence: %s]\n", credID, label, res.EvidenceID)
-	return nil
+	return a.cmdAddSecret(ctx, dbPath, args[1:])
 }
 
 func (a *App) cmdNote(ctx context.Context, dbPath string, args []string) error {
@@ -621,13 +538,14 @@ func (a *App) cmdNote(ctx context.Context, dbPath string, args []string) error {
 	fs.SetOutput(a.Err)
 	target := fs.String("target", "", "στόχος (IP, domain, node ID ή canonical_key)")
 	title := fs.String("title", "", "τίτλος ευρήματος ή παρατήρησης")
+	category := fs.String("category", "VULN", "κατηγορία (VULN, PRIVESC, AD_ABUSE, MISCONFIG)")
 	severity := fs.String("severity", "info", "κρισιμότητα (info, low, medium, high, critical)")
 	details := fs.String("d", "", "αναλυτική περιγραφή / business logic σημείωση")
-	if err := fs.Parse(args); err != nil {
+	if err := fs.Parse(reorderFlagsFirst(args)); err != nil {
 		return err
 	}
 	if strings.TrimSpace(*target) == "" || strings.TrimSpace(*title) == "" {
-		return errors.New("χρήση: secmind note --target <ip_ή_id> --title \"<τίτλος>\" [--severity high] [-d \"λεπτομέρειες\"]")
+		return errors.New("χρήση: secmind note --target <ip_ή_id> --title \"<τίτλος>\" [--category VULN|PRIVESC|AD_ABUSE] [--severity high] [-d \"λεπτομέρειες\"]")
 	}
 
 	st, eng, err := openEngine(dbPath)
@@ -645,6 +563,7 @@ func (a *App) cmdNote(ctx context.Context, dbPath string, args []string) error {
 	slug := canon.DeterministicID("manual", *title)
 	findKey := canon.FindingKey(targetKey, slug)
 	props := map[string]any{
+		"category":    strings.ToUpper(strings.TrimSpace(*category)),
 		"detector_id": "manual-note",
 		"severity":    strings.ToLower(strings.TrimSpace(*severity)),
 		"matched_at":  *target,
@@ -958,32 +877,34 @@ func minInt(a, b int) int {
 }
 
 func (a *App) printUsage() {
-	fmt.Fprintln(a.Out, `SecMind — Local Graph-Based State & Context Engine
+	fmt.Fprintln(a.Out, `SecMind — Local Graph-Based State & Context Engine (v0.5.0)
 
 Χρήση:
   secmind [--db engagement.db] <εντολή> [επιλογές]
 
-Βασικές Εντολές (Zero-Friction Capture & AI):
+Tier 1 — Αυτόματη Εισαγωγή & AI Server:
   init [dir] [--agy]             Δημιουργία φακέλων engagement, βάσης & (προαιρετικά) Agy Skill
-  ingest <file_or_dir>           Άμεση εισαγωγή αρχείου εξόδου ή ολόκληρου φακέλου (nmap/ffuf/nuclei)
+  ingest <file_or_dir>           Εισαγωγή δομημένων αρχείων (nmap, ffuf, nuclei, netexec, certipy, potfile)
+  import-nxc <db> [--subnet C]   Ασφαλής read-only εισαγωγή από NetExec SQLite DB με φίλτρο scope
   watch [dir] [--settle 750ms]   Παθητική παρακολούθηση φακέλου με debounce & live ingestion
   mcp [--include-raw-secrets]    Εκκίνηση του MCP Server (JSON-RPC 2.0 over stdio για agy / Ollama)
 
-Ερωτήματα & Επισκόπηση Γραφήματος:
-  status [--json]                Συνολική εικόνα κόμβων, ακμών και πειστηρίων
-  hosts [--json]                 Λίστα hosts, λειτουργικού, access_level και VHosts (v_hosts)
-  findings [--status S] [--json] Λίστα ευρημάτων με πηγές τεκμηρίωσης (v_findings)
-  creds [--json]                 Λίστα αποθηκευμένων credentials (v_credentials)
-  gaps [--json]                  Ευκαιρίες pivot (creds χωρίς shell) & ανεξερεύνητες υπηρεσίες
-  trace <target> [--hops 2]      Συμπιεσμένο cycle-safe υπογράφημα γύρω από κόμβο/IP
-  export [-o report.md]          Εξαγωγή πλήρους αναφοράς Markdown με SHA-256 provenance (--verified-only)
+Tier 2 — Micro-CLI (Γρήγορες 1-line Καταχωρίσεις Loot & Pivoting):
+  add identity --user U          Καταχώριση χρήστη/SPN χωρίς κωδικό (--scope, --spn, --source)
+  add secret --type T --value V  Καταχώριση secret/hash/@file (--user, --auth-to, --failed-on, --leaked-from)
+  add access --host IP --level L Καταχώριση shell/πρόσβασης (USER_SHELL, LOCAL_ADMIN, SYSTEM_ROOT, --via)
+  add pivot --subnet C --via IP  Καταχώριση διαδρομής pivot (--tool ligolo-ng, --interface, --proxy)
+  add local-port --host IP ...   Καταχώριση εσωτερικής πόρτας 127.0.0.1 (LOCAL_ONLY)
 
-Χειροκίνητη Ανάλυση (Το 20% του Pentester):
-  verify <id> [-m "σημείωση"]    Σήμανση ευρήματος/ακμής ως VERIFIED (κλειδώνει στο State Lattice)
-  fp <id> [-m "σημείωση"]        Σήμανση ως FALSE_POSITIVE (δεν επανεμφανίζεται σε re-scans)
-  oos <id> [-m "σημείωση"]       Σήμανση ως OUT_OF_SCOPE
-  cred add --user U --secret S   Προσθήκη credential (--scope, --type, --auth-to, --leaked-from, --verified)
-  note --target T --title "..."  Προσθήκη χειροκίνητου ευρήματος/παρατήρησης (--severity, -d)
-  host set-access <ip> <LEVEL>   Ορισμός πρόσβασης σε NONE, USER ή ADMIN
-  host merge <ip1> <ip2>         Χειροκίνητη συγχώνευση δύο IPs του ίδιου μηχανήματος`)
+Tier 3 — Raw Artifacts & Προαγωγή σε Ευρήματα:
+  attach <file> --target IP      Επισύναψη raw αρχείου (linpeas, winpeas, .kdbx, flag) με SHA-256
+  promote <artifact> --title T   Προαγωγή artifact σε εύρημα (PRIVESC, AD_ABUSE) με μεταφορά provenance
+
+Ερωτήματα, Triage & Αναφορά:
+  status / hosts / pivots        Επισκόπηση γραφήματος, συστημάτων και ενεργών διαδρομών pivot
+  findings [--status S]          Λίστα ευρημάτων με Category (VULN, PRIVESC, AD_ABUSE, MISCONFIG)
+  creds / gaps / trace <target>  Λίστα ταυτοτήτων/secrets, ευκαιριών pivot και cycle-safe υπογραφήματος
+  verify / fp / oos <id>         Κλείδωμα ευρήματος στη Βαθμίδα 3 του State Precedence Lattice
+  note / host <set-access|merge> Χειροκίνητες σημειώσεις και διαχείριση dual-homed hosts
+  export [-o report.md]          Εξαγωγή αναφοράς Markdown με SHA-256 provenance (--verified-only)`)
 }

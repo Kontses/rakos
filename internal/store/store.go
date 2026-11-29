@@ -8,7 +8,7 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/tas/secmind/internal/model"
+	"github.com/Kontses/SecMind/internal/model"
 	_ "modernc.org/sqlite"
 )
 
@@ -72,6 +72,7 @@ type CredentialRow struct {
 	SecretType           string
 	SecretValue          string
 	AuthenticatedTargets string
+	FailedTargets        string
 	LeakedFrom           string
 	FirstSeen            string
 	LastSeen             string
@@ -81,6 +82,7 @@ type CredentialRow struct {
 type FindingRow struct {
 	FindingID       string
 	EdgeID          string
+	Category        string
 	Title           string
 	Severity        string
 	DetectorID      string
@@ -90,6 +92,18 @@ type FindingRow struct {
 	MatchedAt       string
 	EvidenceSources string
 	LastSeen        string
+}
+
+// PivotRouteRow αντιστοιχεί σε εγγραφή της προβολής v_pivots.
+type PivotRouteRow struct {
+	SubnetID      string `json:"subnet_id"`
+	CIDR          string `json:"cidr"`
+	ViaHost       string `json:"via_host,omitempty"`
+	PivotTool     string `json:"pivot_tool,omitempty"`
+	TunnelIface   string `json:"tunnel_iface,omitempty"`
+	ProxyURL      string `json:"proxy_url,omitempty"`
+	HostsInSubnet int    `json:"hosts_in_subnet"`
+	LastSeen      string `json:"last_seen"`
 }
 
 // PivotOpportunity περιγράφει host όπου υπάρχει credential αλλά δεν έχουμε ακόμα shell (access_level = NONE).
@@ -338,7 +352,7 @@ func (s *Store) ListHostSummaries(ctx context.Context) ([]HostSummary, error) {
 // ListCredentials διαβάζει την προβολή v_credentials (με τα πλήρη μυστικά για τον αναλυτή).
 func (s *Store) ListCredentials(ctx context.Context) ([]CredentialRow, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT cred_id, scope, username, secret_type, secret_value, authenticated_targets, leaked_from, first_seen, last_seen
+		`SELECT cred_id, scope, username, secret_type, secret_value, authenticated_targets, failed_targets, leaked_from, first_seen, last_seen
 		 FROM v_credentials ORDER BY scope, username`,
 	)
 	if err != nil {
@@ -349,7 +363,7 @@ func (s *Store) ListCredentials(ctx context.Context) ([]CredentialRow, error) {
 	var out []CredentialRow
 	for rows.Next() {
 		var c CredentialRow
-		if err := rows.Scan(&c.CredID, &c.Scope, &c.Username, &c.SecretType, &c.SecretValue, &c.AuthenticatedTargets, &c.LeakedFrom, &c.FirstSeen, &c.LastSeen); err != nil {
+		if err := rows.Scan(&c.CredID, &c.Scope, &c.Username, &c.SecretType, &c.SecretValue, &c.AuthenticatedTargets, &c.FailedTargets, &c.LeakedFrom, &c.FirstSeen, &c.LastSeen); err != nil {
 			return nil, err
 		}
 		out = append(out, c)
@@ -360,7 +374,7 @@ func (s *Store) ListCredentials(ctx context.Context) ([]CredentialRow, error) {
 // ListFindings διαβάζει την προβολή v_findings.
 func (s *Store) ListFindings(ctx context.Context) ([]FindingRow, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT finding_id, edge_id, title, severity, detector_id, status, target_type, target_label, matched_at, evidence_sources, last_seen
+		`SELECT finding_id, edge_id, category, title, severity, detector_id, status, target_type, target_label, matched_at, evidence_sources, last_seen
 		 FROM v_findings ORDER BY title`,
 	)
 	if err != nil {
@@ -371,7 +385,7 @@ func (s *Store) ListFindings(ctx context.Context) ([]FindingRow, error) {
 	var out []FindingRow
 	for rows.Next() {
 		var f FindingRow
-		if err := rows.Scan(&f.FindingID, &f.EdgeID, &f.Title, &f.Severity, &f.DetectorID, &f.Status, &f.TargetType, &f.TargetLabel, &f.MatchedAt, &f.EvidenceSources, &f.LastSeen); err != nil {
+		if err := rows.Scan(&f.FindingID, &f.EdgeID, &f.Category, &f.Title, &f.Severity, &f.DetectorID, &f.Status, &f.TargetType, &f.TargetLabel, &f.MatchedAt, &f.EvidenceSources, &f.LastSeen); err != nil {
 			return nil, err
 		}
 		out = append(out, f)
@@ -379,7 +393,29 @@ func (s *Store) ListFindings(ctx context.Context) ([]FindingRow, error) {
 	return out, rows.Err()
 }
 
-// ListPivotOpportunities εντοπίζει hosts όπου έχουμε valid/discovered credential
+// ListPivots διαβάζει την προβολή v_pivots (εσωτερικά subnets & διαδρομές Ligolo/Chisel/SOCKS).
+func (s *Store) ListPivots(ctx context.Context) ([]PivotRouteRow, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT subnet_id, cidr, via_host, pivot_tool, tunnel_iface, proxy_url, hosts_in_subnet, last_seen
+		FROM v_pivots ORDER BY cidr
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []PivotRouteRow
+	for rows.Next() {
+		var r PivotRouteRow
+		if err := rows.Scan(&r.SubnetID, &r.CIDR, &r.ViaHost, &r.PivotTool, &r.TunnelIface, &r.ProxyURL, &r.HostsInSubnet, &r.LastSeen); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// ListPivotOpportunities εντοπίζει hosts όπου έχουμε valid/discovered SECRET ή CREDENTIAL
 // αλλά δεν έχουμε αποκτήσει ακόμα πρόσβαση/shell (access_level = 'NONE').
 func (s *Store) ListPivotOpportunities(ctx context.Context) ([]PivotOpportunity, error) {
 	rows, err := s.db.QueryContext(ctx, `
@@ -387,7 +423,7 @@ func (s *Store) ListPivotOpportunities(ctx context.Context) ([]PivotOpportunity,
 			h.id AS host_id,
 			h.label AS host_label,
 			c.id AS cred_id,
-			c.label AS cred_label,
+			COALESCE(idn.label, c.label) AS cred_label,
 			tgt.label AS auth_target,
 			ea.status AS auth_status,
 			COALESCE((
@@ -397,14 +433,16 @@ func (s *Store) ListPivotOpportunities(ctx context.Context) ([]PivotOpportunity,
 				WHERE es.source_id = h.id AND es.relation_type = 'EXPOSES'
 			), '') AS open_services
 		FROM edges ea
-		JOIN nodes c ON c.id = ea.source_id AND c.type = 'CREDENTIAL'
+		JOIN nodes c ON c.id = ea.source_id AND c.type IN ('SECRET', 'CREDENTIAL')
+		LEFT JOIN edges eb ON eb.source_id = c.id AND eb.relation_type = 'BELONGS_TO'
+		LEFT JOIN nodes idn ON idn.id = eb.target_id AND idn.type = 'IDENTITY'
 		JOIN nodes tgt ON tgt.id = ea.target_id
 		LEFT JOIN edges es_parent ON es_parent.target_id = tgt.id AND es_parent.relation_type = 'EXPOSES'
 		JOIN nodes h ON h.type = 'HOST' AND (h.id = tgt.id OR h.id = es_parent.source_id)
 		WHERE ea.relation_type = 'AUTHENTICATES_TO'
 		  AND ea.status NOT IN ('FALSE_POSITIVE', 'OUT_OF_SCOPE')
 		  AND COALESCE(json_extract(h.properties_json, '$.access_level'), 'NONE') = 'NONE'
-		ORDER BY h.label, c.label
+		ORDER BY h.label, cred_label
 	`)
 	if err != nil {
 		return nil, err

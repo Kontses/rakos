@@ -9,12 +9,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"strings"
 	"time"
 
-	"github.com/tas/secmind/internal/canon"
-	"github.com/tas/secmind/internal/model"
-	"github.com/tas/secmind/internal/store"
+	"github.com/Kontses/SecMind/internal/canon"
+	"github.com/Kontses/SecMind/internal/model"
+	"github.com/Kontses/SecMind/internal/store"
 )
 
 const maxSamplesPerStatus = 5
@@ -213,6 +214,11 @@ func (e *Engine) commitMutations(
 		}
 	}
 
+	// Αυτόματη σύνδεση HOST κόμβων με υπάρχοντα SUBNET CIDRs (IN_SUBNET).
+	if err := autoLinkHostsToSubnetsTx(ctx, tx, ts, evID); err != nil {
+		return IngestResult{}, err
+	}
+
 	// 2ο Πέρασμα: Upsert όλων των ακμών με εφαρμογή του State Precedence Lattice & M:N provenance.
 	for _, mut := range mutations {
 		for _, ed := range mut.Edges {
@@ -270,6 +276,24 @@ func (e *Engine) upsertNodeTx(ctx context.Context, tx *sql.Tx, in model.NodeInpu
 						return err
 					}
 				}
+			}
+		}
+	}
+
+	// Για κόμβους SECRET, ελέγχουμε αν κάποιο secret_hash alias υπάρχει ήδη (π.χ. hashcat.potfile O(1) lookup).
+	if in.Type == model.NodeSecret && targetNodeID == "" {
+		for _, al := range in.Aliases {
+			if al.Type != model.AliasSecretHash || al.Value == "" {
+				continue
+			}
+			var foundSecID string
+			err := tx.QueryRowContext(ctx,
+				`SELECT node_id FROM aliases WHERE alias_type = ? AND alias_value = ?`,
+				string(model.AliasSecretHash), normalizeAliasValue(al),
+			).Scan(&foundSecID)
+			if err == nil && foundSecID != "" {
+				targetNodeID = foundSecID
+				break
 			}
 		}
 	}
@@ -531,6 +555,75 @@ func resolveNodeIDTx(ctx context.Context, tx *sql.Tx, canonicalKey string) (stri
 	return "", fmt.Errorf("ο κόμβος %q δεν υπάρχει στη βάση", canonicalKey)
 }
 
+func autoLinkHostsToSubnetsTx(ctx context.Context, tx *sql.Tx, ts string, evID string) error {
+	subRows, err := tx.QueryContext(ctx, `SELECT id, label FROM nodes WHERE type = 'SUBNET'`)
+	if err != nil {
+		return err
+	}
+	type subnetItem struct {
+		id  string
+		net *net.IPNet
+	}
+	var subnets []subnetItem
+	for subRows.Next() {
+		var sid, cidr string
+		if err := subRows.Scan(&sid, &cidr); err != nil {
+			subRows.Close()
+			return err
+		}
+		if _, ipNet, pErr := net.ParseCIDR(strings.TrimSpace(cidr)); pErr == nil {
+			subnets = append(subnets, subnetItem{id: sid, net: ipNet})
+		}
+	}
+	subRows.Close()
+	if len(subnets) == 0 {
+		return nil
+	}
+
+	aliasRows, err := tx.QueryContext(ctx, `SELECT alias_value, node_id FROM aliases WHERE alias_type = 'ip'`)
+	if err != nil {
+		return err
+	}
+	type hostIP struct {
+		ip     net.IP
+		hostID string
+	}
+	var hostIPs []hostIP
+	for aliasRows.Next() {
+		var ipStr, hid string
+		if err := aliasRows.Scan(&ipStr, &hid); err != nil {
+			aliasRows.Close()
+			return err
+		}
+		if parsed := net.ParseIP(strings.TrimSpace(ipStr)); parsed != nil {
+			hostIPs = append(hostIPs, hostIP{ip: parsed, hostID: hid})
+		}
+	}
+	aliasRows.Close()
+
+	for _, hip := range hostIPs {
+		for _, sn := range subnets {
+			if sn.net.Contains(hip.ip) {
+				edgeSeed := fmt.Sprintf("%s->%s:%s", hip.hostID, sn.id, model.RelInSubnet)
+				edgeID := canon.DeterministicID("ed", edgeSeed)
+				_, err := tx.ExecContext(ctx, `
+					INSERT INTO edges (id, source_id, target_id, relation_type, status, status_rank, confidence, properties_json, first_seen, last_seen)
+					VALUES (?, ?, ?, 'IN_SUBNET', 'DISCOVERED', 1, 100, '{}', ?, ?)
+					ON CONFLICT(source_id, target_id, relation_type) DO UPDATE SET last_seen = excluded.last_seen
+				`, edgeID, hip.hostID, sn.id, ts, ts)
+				if err != nil {
+					return err
+				}
+				_, _ = tx.ExecContext(ctx, `
+					INSERT OR IGNORE INTO edge_evidence (edge_id, evidence_id, observed_at)
+					VALUES (?, ?, ?)
+				`, edgeID, evID, ts)
+			}
+		}
+	}
+	return nil
+}
+
 func mergeHostNodesTx(ctx context.Context, tx *sql.Tx, primaryID, secondaryID string) error {
 	if primaryID == secondaryID {
 		return nil
@@ -683,9 +776,11 @@ func mergeNodeProperties(existingJSON string, incoming map[string]any) (string, 
 
 func accessRank(lvl string) int {
 	switch strings.ToUpper(strings.TrimSpace(lvl)) {
-	case "ADMIN", "ROOT", "SYSTEM":
+	case "SYSTEM", "SYSTEM_ROOT":
+		return 4
+	case "ADMIN", "LOCAL_ADMIN", "ROOT":
 		return 3
-	case "USER", "SHELL":
+	case "USER", "USER_SHELL", "SHELL":
 		return 2
 	default:
 		return 1
@@ -740,10 +835,16 @@ func nodeIDPrefixForType(t model.NodeType, canonicalKey string) string {
 		return canon.DeterministicID("host", canonicalKey)
 	case model.NodeVHost:
 		return canon.DeterministicID("vhost", canonicalKey)
+	case model.NodeSubnet:
+		return canon.DeterministicID("sub", canonicalKey)
 	case model.NodeService:
 		return canon.DeterministicID("svc", canonicalKey)
 	case model.NodeEndpoint:
 		return canon.DeterministicID("ep", canonicalKey)
+	case model.NodeIdentity:
+		return canon.DeterministicID("ident", canonicalKey)
+	case model.NodeSecret:
+		return canon.DeterministicID("sec", canonicalKey)
 	case model.NodeCredential:
 		return canon.DeterministicID("cred", canonicalKey)
 	case model.NodeFinding:
@@ -762,6 +863,9 @@ func normalizeAliasValue(al model.AliasInput) string {
 	}
 	if al.Type == model.AliasIP {
 		return canon.NormalizeHost(v)
+	}
+	if al.Type == model.AliasSecretHash {
+		return canon.NormalizeHashValue(v)
 	}
 	return strings.ToLower(v)
 }
