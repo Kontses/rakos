@@ -480,6 +480,35 @@ func (s *Store) GetEvidenceByIDOrRef(ctx context.Context, refID string) ([]Evide
 	return scanEvidenceRows(rows2)
 }
 
+// ListAllEvidence επιστρέφει όλες τις εγγραφές πειστηρίων ταξινομημένες χρονολογικά για το Παράρτημα Αναφοράς.
+func (s *Store) ListAllEvidence(ctx context.Context) ([]EvidenceRow, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id, source_tool, raw_file_path, sha256_hash, last_offset, ingested_at, notes
+		FROM evidence ORDER BY ingested_at ASC, id ASC
+	`)
+	if err != nil {
+		return nil, err
+	}
+	return scanEvidenceRows(rows)
+}
+
+// GetNodeByID ανακτά αποθηκευμένο κόμβο βάσει του πρωτεύοντος ID του.
+func (s *Store) GetNodeByID(ctx context.Context, id string) (*StoredNode, error) {
+	var n StoredNode
+	var rawProps, nodeType string
+	err := s.db.QueryRowContext(ctx,
+		`SELECT id, type, canonical_key, label, properties_json, first_seen, last_seen
+		 FROM nodes WHERE id = ?`, id,
+	).Scan(&n.ID, &nodeType, &n.CanonicalKey, &n.Label, &rawProps, &n.FirstSeen, &n.LastSeen)
+	if err != nil {
+		return nil, err
+	}
+	n.Type = model.NodeType(nodeType)
+	n.Properties = make(map[string]any)
+	_ = json.Unmarshal([]byte(rawProps), &n.Properties)
+	return &n, nil
+}
+
 func scanEvidenceRows(rows *sql.Rows) ([]EvidenceRow, error) {
 	defer rows.Close()
 	var out []EvidenceRow

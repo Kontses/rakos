@@ -1,0 +1,8 @@
+SMB         10.10.10.5      445    APP01            [*] Windows Server 2022 Build 20348 x64 (name:APP01) (domain:corp.local) (signing:False) (SMBv1:False)
+SMB         10.10.10.5      445    APP01            [+] corp.local\jdoe:Summer2026!@#
+SMB         10.10.10.5      445    APP01            [*] Enumerated shares
+SMB         10.10.10.5      445    APP01            Share           Permissions     Remark
+SMB         10.10.10.5      445    APP01            -----           -----------     ------
+SMB         10.10.10.5      445    APP01            IPC$            READ            Remote IPC
+SMB         10.10.10.5      445    APP01            Finance_Docs    READ,WRITE      Departmental Share
+WINRM       10.10.10.5      5985   APP01            [+] corp.local\svc_deploy:aad3b435b51404eeaad3b435b51404ee:31d6cfe0d16ae931b73c59d7e0c089c0 (Pwn3d!)

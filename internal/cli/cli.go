@@ -21,12 +21,13 @@ import (
 	"github.com/tas/secmind/internal/ingest"
 	"github.com/tas/secmind/internal/mcp"
 	"github.com/tas/secmind/internal/model"
+	"github.com/tas/secmind/internal/report"
 	"github.com/tas/secmind/internal/store"
 	"github.com/tas/secmind/internal/watcher"
 )
 
 // Version είναι η τρέχουσα έκδοση του εκτελέσιμου SecMind.
-const Version = "0.3.0"
+const Version = "0.4.0"
 
 // App εκτελεί τις εντολές γραμμής εντολών του SecMind.
 type App struct {
@@ -90,6 +91,8 @@ func (a *App) Run(ctx context.Context, args []string) error {
 		return a.cmdHostAction(ctx, dbPath, subArgs)
 	case "trace":
 		return a.cmdTrace(ctx, dbPath, subArgs)
+	case "export":
+		return a.cmdExport(ctx, dbPath, subArgs)
 	case "mcp":
 		return a.cmdMCP(ctx, dbPath, subArgs)
 	default:
@@ -860,11 +863,49 @@ func reorderFlagsFirst(args []string) []string {
 func isBooleanFlag(f string) bool {
 	switch f {
 	case "--json", "-json", "--verified", "-verified", "--expose-secrets", "-expose-secrets",
-		"--agy", "-agy", "--include-raw-secrets", "-include-raw-secrets":
+		"--agy", "-agy", "--include-raw-secrets", "-include-raw-secrets", "--verified-only", "-verified-only":
 		return true
 	default:
 		return false
 	}
+}
+
+func (a *App) cmdExport(ctx context.Context, dbPath string, args []string) error {
+	fs := flag.NewFlagSet("export", flag.ContinueOnError)
+	fs.SetOutput(a.Err)
+	outPath := fs.String("o", "", "αρχείο εξόδου Markdown (π.χ. report.md — αν παραλειφθεί, γράφει στο stdout)")
+	title := fs.String("title", "", "προσαρμοσμένος τίτλος αναφοράς")
+	verifiedOnly := fs.Bool("verified-only", false, "εξαγωγή μόνο των VERIFIED ευρημάτων")
+	includeRawSecrets := fs.Bool("include-raw-secrets", false, "συμπερίληψη καθαρών τιμών passwords/hashes αντί [REDACTED]")
+	if err := fs.Parse(reorderFlagsFirst(args)); err != nil {
+		return err
+	}
+
+	st, _, err := openEngine(dbPath)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+
+	md, err := report.GenerateMarkdown(ctx, st, report.Options{
+		Title:             *title,
+		VerifiedOnly:      *verifiedOnly,
+		IncludeRawSecrets: *includeRawSecrets,
+	})
+	if err != nil {
+		return err
+	}
+
+	if strings.TrimSpace(*outPath) != "" {
+		if err := os.WriteFile(*outPath, []byte(md), 0o644); err != nil {
+			return fmt.Errorf("εγγραφή αρχείου αναφοράς %s: %w", *outPath, err)
+		}
+		fmt.Fprintf(a.Out, "Εξήχθη επιτυχώς η αναφορά Markdown στο %s (%d bytes)\n", *outPath, len(md))
+		return nil
+	}
+
+	_, err = io.WriteString(a.Out, md)
+	return err
 }
 
 func (a *App) cmdMCP(ctx context.Context, dbPath string, args []string) error {
@@ -935,6 +976,7 @@ func (a *App) printUsage() {
   creds [--json]                 Λίστα αποθηκευμένων credentials (v_credentials)
   gaps [--json]                  Ευκαιρίες pivot (creds χωρίς shell) & ανεξερεύνητες υπηρεσίες
   trace <target> [--hops 2]      Συμπιεσμένο cycle-safe υπογράφημα γύρω από κόμβο/IP
+  export [-o report.md]          Εξαγωγή πλήρους αναφοράς Markdown με SHA-256 provenance (--verified-only)
 
 Χειροκίνητη Ανάλυση (Το 20% του Pentester):
   verify <id> [-m "σημείωση"]    Σήμανση ευρήματος/ακμής ως VERIFIED (κλειδώνει στο State Lattice)

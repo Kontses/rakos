@@ -21,6 +21,7 @@ You have access to the **SecMind** local graph state & context engine via the ` 
    - Nmap: ` + "`nmap -sC -sV -oX scans/nmap_<target>.xml <target>`" + `
    - ffuf: ` + "`ffuf -u http://<target>/FUZZ -w <wordlist> -of json -o web/ffuf_<target>.json`" + `
    - Nuclei: ` + "`nuclei -u http://<target> -jsonl -o findings/nuclei_<target>.jsonl`" + `
-4. Call ` + "`ingest_scan_output`" + ` right after running a tool, then inspect updated context.
+   - NetExec: ` + "`nxc smb <target> -u <user> -p <pass> --shares --log scans/nxc_<target>.log`" + `
+4. Call ` + "`ingest_scan_output`" + ` right after running a tool, then inspect updated context. Use ` + "`export_markdown_report`" + ` to produce SHA-256 provenance-backed Markdown reports.
 5. Record confirmed manual bugs or shell access via ` + "`record_analyst_observation`" + `. Never re-test items marked ` + "`FALSE_POSITIVE`" + ` or ` + "`OUT_OF_SCOPE`" + `.
 `

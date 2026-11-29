@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"strings"
 
 	"github.com/tas/secmind/internal/canon"
 	"github.com/tas/secmind/internal/engine"
 	"github.com/tas/secmind/internal/ingest"
 	"github.com/tas/secmind/internal/model"
+	"github.com/tas/secmind/internal/report"
 	"github.com/tas/secmind/internal/store"
 )
 
@@ -124,7 +126,7 @@ func (s *Server) toolDefinitions() []ToolDefinition {
 		},
 		{
 			Name:        "ingest_scan_output",
-			Description: "Deterministically parses and ingests structured tool output files or directories (Nmap -oX XML, ffuf -of json, Nuclei -jsonl) into the SQLite graph with SHA-256/offset idempotency.",
+			Description: "Deterministically parses and ingests structured tool output files or directories (Nmap -oX XML, ffuf -of json, Nuclei -jsonl, NetExec/CrackMapExec logs) into the SQLite graph with SHA-256/offset idempotency.",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -135,6 +137,28 @@ func (s *Server) toolDefinitions() []ToolDefinition {
 					"db_path": dbPathProp,
 				},
 				"required": []string{"path"},
+			},
+		},
+		{
+			Name:        "export_markdown_report",
+			Description: "Generates a complete, SHA-256 provenance-backed Markdown security assessment report (Executive Summary, Host Inventory, Findings with Evidence chains, Redacted Credentials, and Full Audit Manifest).",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"output_path": map[string]any{
+						"type":        "string",
+						"description": "Optional file path to save the Markdown report (e.g. report.md). If omitted, returns the Markdown content directly.",
+					},
+					"verified_only": map[string]any{
+						"type":        "boolean",
+						"description": "If true, only VERIFIED findings are included in the report.",
+					},
+					"title": map[string]any{
+						"type":        "string",
+						"description": "Optional custom report title.",
+					},
+					"db_path": dbPathProp,
+				},
 			},
 		},
 		{
@@ -201,6 +225,8 @@ func (s *Server) executeTool(ctx context.Context, name string, args map[string]a
 		data, err = s.handleGetEvidence(ctx, args)
 	case "ingest_scan_output":
 		data, err = s.handleIngestOutput(ctx, args)
+	case "export_markdown_report":
+		data, err = s.handleExportReport(ctx, args)
 	case "record_analyst_observation":
 		data, err = s.handleRecordObservation(ctx, args)
 	default:
@@ -437,6 +463,47 @@ func (s *Server) handleIngestOutput(ctx context.Context, args map[string]any) (a
 		"ingested_files": ingested,
 		"skipped_files":  skipped,
 		"reports":        details,
+	}, nil
+}
+
+func (s *Server) handleExportReport(ctx context.Context, args map[string]any) (any, error) {
+	outPath := stringArg(args, "output_path")
+	title := stringArg(args, "title")
+	verifiedOnly := false
+	if args != nil {
+		if b, ok := args["verified_only"].(bool); ok {
+			verifiedOnly = b
+		}
+	}
+
+	st, _, err := s.openDB(args)
+	if err != nil {
+		return nil, err
+	}
+	defer st.Close()
+
+	md, err := report.GenerateMarkdown(ctx, st, report.Options{
+		Title:             title,
+		VerifiedOnly:      verifiedOnly,
+		IncludeRawSecrets: s.cfg.IncludeRawSecrets,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	if outPath != "" {
+		if err := os.WriteFile(outPath, []byte(md), 0o644); err != nil {
+			return nil, fmt.Errorf("εγγραφή report στο %s: %w", outPath, err)
+		}
+		return map[string]any{
+			"status":        "written",
+			"output_path":   outPath,
+			"bytes_written": len(md),
+		}, nil
+	}
+
+	return map[string]any{
+		"markdown": md,
 	}, nil
 }
 

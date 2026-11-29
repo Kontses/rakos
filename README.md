@@ -6,7 +6,7 @@
 
 ---
 
-## 1. Τι Ακριβώς Έχουμε Υλοποιήσει (Milestones 1, 2 & 3)
+## 1. Τι Ακριβώς Έχουμε Υλοποιήσει (Milestones 1–4 Ολοκληρωμένα)
 
 ### Πυρήνας Γραφήματος & Αποθήκευσης (Milestone 1)
 * **Pure-Go SQLite Engine (`internal/store`):** Ενσωματωμένη SQLite (`modernc.org/sqlite` με `CGO_ENABLED=0`) σε `WAL` mode για ταυτόχρονη ανάγνωση/εγγραφή χωρίς εξωτερικές υπηρεσίες.
@@ -17,10 +17,11 @@
   * **Union-Find Host Merge:** Αυτόματη συγχώνευση δύο IPs του ίδιου μηχανήματος μόνο με ισχυρό κλειδί ταυτότητας (`MAC`, `SSH HostKey fingerprint`, `SMB GUID`) ή με ρητή εντολή χρήστη.
   * **Σύμπτυξη Παραμετρικών URLs:** Μετατρέπει `/api/v1/users/101?b=2&a=1` και `/api/v1/users/102?a=1&b=2` στον ίδιο κόμβο `/api/v1/users/{int}?a&b`, διατηρώντας παράλληλα έως 5 πραγματικά URL δείγματα ανά HTTP status code (`samples_by_status`) ώστε να μη χάνεται ποτέ το ακριβές ID που προκάλεσε π.χ. `500 Error`.
 * **State Precedence Lattice:** Αυστηρή ιεραρχία `DISCOVERED (1) < IN_PROGRESS (2) < VERIFIED | FALSE_POSITIVE | OUT_OF_SCOPE (3)`. Κανένα επαναληπτικό scan δεν μπορεί να ακυρώσει ή να υποβαθμίσει ανθρώπινη απόφαση.
-* **3 Καθαροί (Pure) Parsers (`internal/parser`):**
+* **4 Καθαροί (Pure) Parsers (`internal/parser`):**
   * **Nmap XML (`-oX`):** Εξαγωγή hosts, MAC/OS, VHosts, ανοιχτών ports/services, SSH hostkeys και ευρημάτων NSE scripts (π.χ. SMB signing, anonymous FTP).
   * **ffuf JSON (`-of json`):** Εξαγωγή VHosts (συμπεριλαμβανομένου Host header fuzzing), κανονικοποιημένων endpoints και HTTP status samples.
   * **Nuclei JSONL (`-jsonl`):** Incremental/streaming ανάγνωση γραμμή-γραμμή μέσω `last_offset` (διαβάζει μόνο τις νέες γραμμές όσο τρέχει το scan).
+  * **NetExec / CrackMapExec Logs (`--log` / `.log`):** Αφαίρεση ANSI χρωμάτων, εξαγωγή OS & domain banners, credentials (passwords & NTLM hashes), `(Pwn3d!)` markers, SMB shares και αυτόματος εντοπισμός writable shares & disabled SMB signing.
 * **Cycle-Safe Traversal & Context Compression:** Αναδρομικά ερωτήματα `WITH RECURSIVE` με προστασία κύκλων (`visited_path`), ντετερμινιστική βαθμολόγηση κόμβων, σκληρό όριο `max_nodes` (`omitted_summary`) και αυτόματο **Secret Redaction** (`[REDACTED:cred_...]`).
 
 ### Passive Watcher Daemon & Zero-Friction CLI (Milestone 2)
@@ -28,10 +29,11 @@
 * **Directory Watcher με Settling Window (`internal/watcher`):** Παρακολουθεί αναδρομικά όλους τους υποφακέλους μέσω `fsnotify`, ενσωματώνει δυναμικά νέους φακέλους την ώρα που δημιουργούνται και περιμένει να σταθεροποιηθούν τα `size` και `mtime` (debounce `750ms`) πριν την εισαγωγή.
 * **Πλήρες CLI (`internal/cli`, `cmd/secmind`):** 16 υποεντολές για αυτόματη εισαγωγή, ζωντανή παρακολούθηση, ερωτήματα κάλυψης/pivots και γρήγορη χειροκίνητη καταχώριση του 20% των παρατηρήσεων ενός pentester.
 
-### MCP Server & Ενσωμάτωση με AI Agents (`agy` στο Kali & Ollama — Milestone 3)
+### MCP Server, Report Export & Ενσωμάτωση με AI Agents (Milestones 3 & 4)
 * **JSON-RPC 2.0 MCP Server (`internal/mcp`):** Εντολή `secmind mcp` (μέσω `stdio`) συμβατή με το Antigravity (`agy`), Claude Code, Cursor και local MCP hosts.
-* **7 Εξειδικευμένα MCP Tools:** Read-first αρχιτεκτονική με token budgeting (`max_nodes` + `omitted_summary`), OpSec Secret Redaction (`[REDACTED:cred_...]`) και ντετερμινιστικό `ingest_scan_output`.
+* **8 Εξειδικευμένα MCP Tools:** Read-first αρχιτεκτονική με token budgeting (`max_nodes` + `omitted_summary`), OpSec Secret Redaction (`[REDACTED:cred_...]`), ντετερμινιστικό `ingest_scan_output` και `export_markdown_report`.
 * **Αυτόματο `agy` Workspace Scaffolding:** Η εντολή `secmind init ./target --agy` δημιουργεί αυτόματα το `.agents/skills/secmind-pentest/SKILL.md` ώστε το `agy` CLI (π.χ. με Gemini Flash στο Kali) να γνωρίζει αυτόματα όλη τη ροή εργασίας.
+* **Markdown Report & Provenance Exporter (`internal/report`):** Εντολή `secmind export -o report.md` που παράγει έτοιμη τεχνική αναφορά με πίνακα συστημάτων, ταξινομημένα ευρήματα ανά κρισιμότητα και πλήρες μητρώο πειστηρίων SHA-256.
 
 ---
 
@@ -96,6 +98,9 @@ ffuf -u http://10.10.10.5:8080/FUZZ -H "Host: api.corp.local" -w /usr/share/secl
 
 # 3. Vulnerability Scanning (Nuclei JSONL — ενημερώνει τη βάση live γραμμή-γραμμή!)
 nuclei -u http://api.corp.local:8080 -jsonl -o findings/nuclei_api.jsonl
+
+# 4. SMB / Active Directory / WinRM Enumeration (NetExec log)
+nxc smb 10.10.10.0/24 -u jdoe -p 'Summer2026!@#' --shares --log scans/nxc_smb.log
 ```
 *Αν δεν θέλεις να τρέχεις τον daemon στο παρασκήνιο, μπορείς ανά πάσα στιγμή να κάνεις μαζική εισαγωγή χειροκίνητα:*
 ```bash
@@ -158,6 +163,10 @@ secmind host set-access 10.10.10.5 ADMIN
 
 # Χειροκίνητη ένωση δύο IPs που ανήκουν στο ίδιο dual-homed μηχάνημα
 secmind host merge 10.10.10.5 172.16.1.5
+
+# Εξαγωγή τελικής αναφοράς Markdown με SHA-256 provenance references (εξ ορισμού κρύβει τα raw secrets)
+secmind export -o report.md
+secmind export -o verified_report.md --verified-only
 ```
 
 ### Βήμα 5: Άμεση Επιθεώρηση της SQLite Βάσης (`engagement.db`)
@@ -196,7 +205,7 @@ agy
 ```
 Το `--agy` δημιουργεί αυτόματα το `.agents/skills/secmind-pentest/SKILL.md`. Μόλις ανοίξεις το `agy`, φορτώνει τόσο τα 7 MCP εργαλεία του SecMind όσο και τις οδηγίες του Skill!
 
-### Γ. Τα 7 Διαθέσιμα Εργαλεία του `secmind mcp`
+### Γ. Τα 8 Διαθέσιμα Εργαλεία του `secmind mcp`
 | MCP Tool | Ρόλος |
 | :--- | :--- |
 | `get_engagement_overview` | Επιστρέφει στατιστικά γραφήματος, λίστα hosts, redacted credentials και πλήθος κενών/pivots. |
@@ -204,8 +213,9 @@ agy
 | `find_coverage_gaps` | Εντοπίζει ευκαιρίες pivot (valid credentials χωρίς shell) και ανεξερεύνητες υπηρεσίες/endpoints. |
 | `list_findings` | Λίστα ευρημάτων με φίλτρα `status` και `severity` + πηγές τεκμηρίωσης. |
 | `get_evidence_by_id` | Ακριβή στοιχεία provenance (`raw_file_path`, `sha256_hash`, `notes`) ανά `ev_`, `find_` ή `ed_`. |
-| `ingest_scan_output` | Ντετερμινιστική εισαγωγή αρχείου/φακέλου (`nmap`/`ffuf`/`nuclei`) κατευθείαν από τον AI Agent. |
+| `ingest_scan_output` | Ντετερμινιστική εισαγωγή αρχείου/φακέλου (`nmap`/`ffuf`/`nuclei`/`netexec`) από τον AI Agent. |
 | `record_analyst_observation` | Καταχώριση επιβεβαιωμένων ευρημάτων (`add_note`), triage (`set_status`) και πρόσβασης (`set_host_access`). |
+| `export_markdown_report` | Παραγωγή πλήρους αναφοράς Markdown με αλυσίδα πειστηρίων SHA-256 (`report.md`). |
 
 ---
 
@@ -222,6 +232,6 @@ go test -v ./...
 - [x] **Milestone 1:** Core SQLite WAL Engine (5 πίνακες + 4 Views), Canonicalizer, State Precedence Lattice & Pure Parsers (`nmap`, `ffuf`, `nuclei`).
 - [x] **Milestone 2:** Auto-Detecting Router, `fsnotify` Watcher Daemon με Settling Window & πλήρες Zero-Friction CLI.
 - [x] **Milestone 3:** MCP Server (`secmind mcp` over JSON-RPC stdio) + αυτόματο Skill (`--agy`) για αυτοματοποίηση με το `agy` CLI (Gemini Flash / Ollama) στο Kali.
-- [ ] **Milestone 4:** Parser για NetExec (`nxc`) + `secmind export --markdown` για αυτόματη παραγωγή αναφοράς με SHA-256 provenance references.
+- [x] **Milestone 4:** Parser για NetExec (`nxc`) + `secmind export` για αυτόματη παραγωγή Markdown αναφοράς με SHA-256 provenance references.
 
 Για τις εσωτερικές αρχιτεκτονικές προδιαγραφές και τα invariants του συστήματος, δες το [DESIGN.md](DESIGN.md).

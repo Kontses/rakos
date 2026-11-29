@@ -34,10 +34,10 @@ func TestEndToEndPentestCLIWorkflow(t *testing.T) {
 		t.Fatalf("μη αναμενόμενη έξοδος init: %s", initOut)
 	}
 
-	// 2. Μαζική εισαγωγή φακέλου fixtures (nmap + ffuf + nuclei).
+	// 2. Μαζική εισαγωγή φακέλου fixtures (nmap + ffuf + nuclei + netexec).
 	ingestOut := runCLI(t, dbPath, "ingest", fixturesDir)
-	if !strings.Contains(ingestOut, "3 νέα/ενημερωμένα αρχεία") {
-		t.Fatalf("αναμενόταν εισαγωγή 3 αρχείων: %s", ingestOut)
+	if !strings.Contains(ingestOut, "4 νέα/ενημερωμένα αρχεία") {
+		t.Fatalf("αναμενόταν εισαγωγή 4 αρχείων: %s", ingestOut)
 	}
 
 	// 3. Προσθήκη valid credential για τον 10.10.10.5 (που ακόμα έχει access_level=NONE).
@@ -76,8 +76,8 @@ func TestEndToEndPentestCLIWorkflow(t *testing.T) {
 	if err := json.Unmarshal([]byte(findingsJSON), &findings); err != nil {
 		t.Fatalf("αποτυχία JSON unmarshal findings: %v", err)
 	}
-	if len(findings) != 4 {
-		t.Fatalf("αναμένονταν 4 ευρήματα (3 αυτόματα + 1 manual), βρέθηκαν %d", len(findings))
+	if len(findings) != 5 {
+		t.Fatalf("αναμένονταν 5 ευρήματα (4 αυτόματα + 1 manual), βρέθηκαν %d", len(findings))
 	}
 
 	var smbFindingID string

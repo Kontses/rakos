@@ -198,12 +198,12 @@ func TestMCPStdioSessionEndToEnd(t *testing.T) {
 		t.Fatalf("αναμένονταν ακριβώς 7 απαντήσεις (χωρίς απάντηση στο notification), λήφθηκαν %d", len(responses))
 	}
 
-	// Έλεγχος ότι το tools/list επιστρέφει και τα 7 εργαλεία.
+	// Έλεγχος ότι το tools/list επιστρέφει και τα 8 εργαλεία.
 	var listRes struct {
 		Tools []mcp.ToolDefinition `json:"tools"`
 	}
-	if err := json.Unmarshal(responses[2].Result, &listRes); err != nil || len(listRes.Tools) != 7 {
-		t.Fatalf("αναμένονταν 7 MCP tools στο tools/list, βρέθηκαν %d (err=%v)", len(listRes.Tools), err)
+	if err := json.Unmarshal(responses[2].Result, &listRes); err != nil || len(listRes.Tools) != 8 {
+		t.Fatalf("αναμένονταν 8 MCP tools στο tools/list, βρέθηκαν %d (err=%v)", len(listRes.Tools), err)
 	}
 
 	// Έλεγχος ότι το record_analyst_observation κατέγραψε το εύρημα και μπορούμε να ανακτήσουμε το evidence του!

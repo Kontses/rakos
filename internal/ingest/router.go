@@ -16,6 +16,7 @@ import (
 	"github.com/tas/secmind/internal/engine"
 	"github.com/tas/secmind/internal/model"
 	"github.com/tas/secmind/internal/parser/ffuf"
+	"github.com/tas/secmind/internal/parser/netexec"
 	"github.com/tas/secmind/internal/parser/nmap"
 	"github.com/tas/secmind/internal/parser/nuclei"
 )
@@ -35,6 +36,7 @@ const (
 	FormatNmapXML FileFormat = "nmap"
 	FormatFfuf    FileFormat = "ffuf"
 	FormatNuclei  FileFormat = "nuclei"
+	FormatNetExec FileFormat = "netexec"
 )
 
 // FileReport περιγράφει το αποτέλεσμα εισαγωγής ενός μεμονωμένου αρχείου.
@@ -125,6 +127,11 @@ func DetectFormat(path string, raw []byte) (FileFormat, error) {
 		}
 	}
 
+	// 3. Έλεγχος NetExec / CrackMapExec text logs (.log, .txt, .nxc, .out).
+	if netexec.LooksLikeNetExec(trimmed) {
+		return FormatNetExec, nil
+	}
+
 	return FormatUnknown, ErrUnsupportedFile
 }
 
@@ -191,6 +198,8 @@ func (r *Router) IngestFile(ctx context.Context, filePath string) (FileReport, e
 		res, err = r.eng.IngestSnapshot(ctx, raw, meta, ffuf.Parse)
 	case FormatNuclei:
 		res, err = r.eng.IngestStreamingJSONL(ctx, raw, meta, nuclei.Parse)
+	case FormatNetExec:
+		res, err = r.eng.IngestStreamingJSONL(ctx, raw, meta, netexec.Parse)
 	default:
 		return FileReport{FilePath: cleanPath}, ErrUnsupportedFile
 	}

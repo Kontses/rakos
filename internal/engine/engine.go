@@ -150,6 +150,10 @@ func lastCompleteJSONLLength(chunk []byte) int {
 	if idx := bytes.LastIndexByte(chunk, '\n'); idx >= 0 {
 		return idx + 1
 	}
+	trimmedLeft := bytes.TrimLeft(trimmedRight, " \t\r")
+	if len(trimmedLeft) > 0 && trimmedLeft[0] != '{' {
+		return len(chunk)
+	}
 	if trimmedRight[len(trimmedRight)-1] == '}' {
 		return len(chunk)
 	}
