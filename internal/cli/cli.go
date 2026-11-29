@@ -19,23 +19,25 @@ import (
 	"github.com/tas/secmind/internal/canon"
 	"github.com/tas/secmind/internal/engine"
 	"github.com/tas/secmind/internal/ingest"
+	"github.com/tas/secmind/internal/mcp"
 	"github.com/tas/secmind/internal/model"
 	"github.com/tas/secmind/internal/store"
 	"github.com/tas/secmind/internal/watcher"
 )
 
 // Version είναι η τρέχουσα έκδοση του εκτελέσιμου SecMind.
-const Version = "0.2.0"
+const Version = "0.3.0"
 
 // App εκτελεί τις εντολές γραμμής εντολών του SecMind.
 type App struct {
+	In  io.Reader
 	Out io.Writer
 	Err io.Writer
 }
 
 // NewApp δημιουργεί CLI App με καθορισμένα streams εξόδου (διευκολύνει τα automated tests).
 func NewApp(out, errOut io.Writer) *App {
-	return &App{Out: out, Err: errOut}
+	return &App{In: os.Stdin, Out: out, Err: errOut}
 }
 
 // Run επεξεργάζεται τα ορίσματα γραμμής εντολών και εκτελεί την αντίστοιχη υποεντολή.
@@ -88,6 +90,8 @@ func (a *App) Run(ctx context.Context, args []string) error {
 		return a.cmdHostAction(ctx, dbPath, subArgs)
 	case "trace":
 		return a.cmdTrace(ctx, dbPath, subArgs)
+	case "mcp":
+		return a.cmdMCP(ctx, dbPath, subArgs)
 	default:
 		return fmt.Errorf("άγνωστη εντολή %q (τρέξε 'secmind help' για οδηγίες)", sub)
 	}
@@ -126,15 +130,33 @@ func openEngine(dbPath string) (*store.Store, *engine.Engine, error) {
 }
 
 func (a *App) cmdInit(ctx context.Context, dbPath string, args []string) error {
+	fs := flag.NewFlagSet("init", flag.ContinueOnError)
+	fs.SetOutput(a.Err)
+	withAgy := fs.Bool("agy", false, "δημιουργία Antigravity Skill (.agents/skills/secmind-pentest/SKILL.md)")
+	if err := fs.Parse(reorderFlagsFirst(args)); err != nil {
+		return err
+	}
+
 	targetDir := "."
-	if len(args) > 0 {
-		targetDir = args[0]
+	if fs.NArg() > 0 {
+		targetDir = fs.Arg(0)
 	}
 
 	for _, subDir := range []string{"scans", "web", "findings", "loot"} {
 		full := filepath.Join(targetDir, subDir)
 		if err := os.MkdirAll(full, 0o755); err != nil {
 			return fmt.Errorf("δημιουργία φακέλου %s: %w", full, err)
+		}
+	}
+
+	if *withAgy {
+		skillDir := filepath.Join(targetDir, ".agents", "skills", "secmind-pentest")
+		if err := os.MkdirAll(skillDir, 0o755); err != nil {
+			return fmt.Errorf("δημιουργία φακέλου agy skill: %w", err)
+		}
+		skillFile := filepath.Join(skillDir, "SKILL.md")
+		if err := os.WriteFile(skillFile, []byte(AgySkillMarkdown), 0o644); err != nil {
+			return fmt.Errorf("εγγραφή SKILL.md: %w", err)
 		}
 	}
 
@@ -156,6 +178,9 @@ func (a *App) cmdInit(ctx context.Context, dbPath string, args []string) error {
 
 	fmt.Fprintf(a.Out, "Αρχικοποιήθηκε το workspace στο %s\n", filepath.Clean(targetDir))
 	fmt.Fprintf(a.Out, "  Φάκελοι : scans/, web/, findings/, loot/\n")
+	if *withAgy {
+		fmt.Fprintf(a.Out, "  AI Skill: .agents/skills/secmind-pentest/SKILL.md\n")
+	}
 	fmt.Fprintf(a.Out, "  Βάση    : %s (κόμβοι: %d, ακμές: %d)\n", effectiveDB, stats.TotalNodes, stats.TotalEdges)
 	return nil
 }
@@ -834,11 +859,32 @@ func reorderFlagsFirst(args []string) []string {
 
 func isBooleanFlag(f string) bool {
 	switch f {
-	case "--json", "-json", "--verified", "-verified", "--expose-secrets", "-expose-secrets":
+	case "--json", "-json", "--verified", "-verified", "--expose-secrets", "-expose-secrets",
+		"--agy", "-agy", "--include-raw-secrets", "-include-raw-secrets":
 		return true
 	default:
 		return false
 	}
+}
+
+func (a *App) cmdMCP(ctx context.Context, dbPath string, args []string) error {
+	fs := flag.NewFlagSet("mcp", flag.ContinueOnError)
+	fs.SetOutput(a.Err)
+	includeRawSecrets := fs.Bool("include-raw-secrets", false, "αποστολή καθαρών secrets στο MCP (μόνο για 100% τοπικά LLMs π.χ. Ollama)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	inReader := a.In
+	if inReader == nil {
+		inReader = os.Stdin
+	}
+
+	srv := mcp.NewServer(mcp.Config{
+		DefaultDBPath:     dbPath,
+		IncludeRawSecrets: *includeRawSecrets,
+	})
+	return srv.Serve(ctx, inReader, a.Out)
 }
 
 func writeJSON(w io.Writer, v any) error {
@@ -876,10 +922,11 @@ func (a *App) printUsage() {
 Χρήση:
   secmind [--db engagement.db] <εντολή> [επιλογές]
 
-Βασικές Εντολές (Zero-Friction Capture):
-  init [dir]                     Δημιουργία φακέλων engagement (scans, web, findings, loot) & βάσης
+Βασικές Εντολές (Zero-Friction Capture & AI):
+  init [dir] [--agy]             Δημιουργία φακέλων engagement, βάσης & (προαιρετικά) Agy Skill
   ingest <file_or_dir>           Άμεση εισαγωγή αρχείου εξόδου ή ολόκληρου φακέλου (nmap/ffuf/nuclei)
   watch [dir] [--settle 750ms]   Παθητική παρακολούθηση φακέλου με debounce & live ingestion
+  mcp [--include-raw-secrets]    Εκκίνηση του MCP Server (JSON-RPC 2.0 over stdio για agy / Ollama)
 
 Ερωτήματα & Επισκόπηση Γραφήματος:
   status [--json]                Συνολική εικόνα κόμβων, ακμών και πειστηρίων

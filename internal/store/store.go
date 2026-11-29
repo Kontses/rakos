@@ -113,6 +113,17 @@ type CoverageGapRow struct {
 	LastSeen     string
 }
 
+// EvidenceRow αναπαριστά μια εγγραφή πειστηρίου (provenance) από τον πίνακα evidence.
+type EvidenceRow struct {
+	ID          string `json:"id"`
+	SourceTool  string `json:"source_tool"`
+	RawFilePath string `json:"raw_file_path,omitempty"`
+	SHA256Hash  string `json:"sha256_hash,omitempty"`
+	LastOffset  int64  `json:"last_offset,omitempty"`
+	IngestedAt  string `json:"ingested_at"`
+	Notes       string `json:"notes,omitempty"`
+}
+
 // Open ανοίγει (ή δημιουργεί) τη SQLite βάση με WAL mode, busy_timeout και foreign keys,
 // και εφαρμόζει το σχήμα των 5 πινάκων και 4 Views.
 func Open(dbPath string) (*Store, error) {
@@ -429,6 +440,55 @@ func (s *Store) ListCoverageGaps(ctx context.Context) ([]CoverageGapRow, error) 
 			return nil, err
 		}
 		out = append(out, g)
+	}
+	return out, rows.Err()
+}
+
+// GetEvidenceByIDOrRef ανακτά πειστήρια είτε απευθείας με evidence_id (ev_...),
+// είτε με edge_id (ed_...), είτε με node_id (π.χ. find_..., svc_...).
+func (s *Store) GetEvidenceByIDOrRef(ctx context.Context, refID string) ([]EvidenceRow, error) {
+	trimmed := strings.TrimSpace(refID)
+	if trimmed == "" {
+		return nil, nil
+	}
+
+	// 1. Άμεση αναζήτηση στον πίνακα evidence.
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id, source_tool, raw_file_path, sha256_hash, last_offset, ingested_at, notes
+		FROM evidence WHERE id = ?
+	`, trimmed)
+	if err != nil {
+		return nil, err
+	}
+	direct, err := scanEvidenceRows(rows)
+	if err != nil || len(direct) > 0 {
+		return direct, err
+	}
+
+	// 2. Αναζήτηση μέσω edge_id ή node_id (source/target ακμών).
+	rows2, err := s.db.QueryContext(ctx, `
+		SELECT DISTINCT ev.id, ev.source_tool, ev.raw_file_path, ev.sha256_hash, ev.last_offset, ev.ingested_at, ev.notes
+		FROM evidence ev
+		JOIN edge_evidence ee ON ee.evidence_id = ev.id
+		JOIN edges ed ON ed.id = ee.edge_id
+		WHERE ed.id = ? OR ed.target_id = ? OR ed.source_id = ?
+		ORDER BY ev.ingested_at DESC
+	`, trimmed, trimmed, trimmed)
+	if err != nil {
+		return nil, err
+	}
+	return scanEvidenceRows(rows2)
+}
+
+func scanEvidenceRows(rows *sql.Rows) ([]EvidenceRow, error) {
+	defer rows.Close()
+	var out []EvidenceRow
+	for rows.Next() {
+		var r EvidenceRow
+		if err := rows.Scan(&r.ID, &r.SourceTool, &r.RawFilePath, &r.SHA256Hash, &r.LastOffset, &r.IngestedAt, &r.Notes); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
 	}
 	return out, rows.Err()
 }

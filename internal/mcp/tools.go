@@ -1,0 +1,633 @@
+package mcp
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	"github.com/tas/secmind/internal/canon"
+	"github.com/tas/secmind/internal/engine"
+	"github.com/tas/secmind/internal/ingest"
+	"github.com/tas/secmind/internal/model"
+	"github.com/tas/secmind/internal/store"
+)
+
+func (s *Server) resolveDBPath(args map[string]any) string {
+	if args != nil {
+		if v, ok := args["db_path"].(string); ok && strings.TrimSpace(v) != "" {
+			return strings.TrimSpace(v)
+		}
+	}
+	return s.cfg.DefaultDBPath
+}
+
+func (s *Server) openDB(args map[string]any) (*store.Store, *engine.Engine, error) {
+	p := s.resolveDBPath(args)
+	st, err := store.Open(p)
+	if err != nil {
+		return nil, nil, err
+	}
+	return st, engine.New(st), nil
+}
+
+func (s *Server) toolDefinitions() []ToolDefinition {
+	dbPathProp := map[string]any{
+		"type":        "string",
+		"description": "Optional path to engagement.db (defaults to engagement.db in current directory).",
+	}
+
+	return []ToolDefinition{
+		{
+			Name:        "get_engagement_overview",
+			Description: "Returns a compact summary of the current pentest graph: node/edge counts, discovered hosts (IP, OS, access_level, VHosts), redacted credentials, and counts of pivot opportunities & coverage gaps.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"db_path": dbPathProp,
+				},
+			},
+		},
+		{
+			Name:        "get_host_context",
+			Description: "Returns a compressed, cycle-safe subgraph around a specific host, VHost, or node ID using deterministic priority scoring and a strict max_nodes token budget (with omitted_summary for truncated noisy endpoints). Secrets are redacted by default.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"target": map[string]any{
+						"type":        "string",
+						"description": "IP address (e.g. 10.10.10.5), FQDN (e.g. api.corp.local), node ID, or canonical_key.",
+					},
+					"max_hops": map[string]any{
+						"type":        "integer",
+						"description": "Maximum graph traversal depth (1-5, default 2).",
+					},
+					"max_nodes": map[string]any{
+						"type":        "integer",
+						"description": "Maximum number of nodes to return before summarizing low-priority items (default 40, max 100).",
+					},
+					"db_path": dbPathProp,
+				},
+				"required": []string{"target"},
+			},
+		},
+		{
+			Name:        "find_coverage_gaps",
+			Description: "Finds (1) Pivot opportunities: hosts where a credential authenticates to a service/host while access_level is still NONE, and (2) Untested services/endpoints with no findings or child endpoints.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"limit": map[string]any{
+						"type":        "integer",
+						"description": "Maximum untested service/endpoint items to list (default 30, max 100).",
+					},
+					"db_path": dbPathProp,
+				},
+			},
+		},
+		{
+			Name:        "list_findings",
+			Description: "Lists security findings stored in the graph with optional status and severity filters, including target labels and provenance sources.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"status": map[string]any{
+						"type":        "string",
+						"description": "Optional status filter: DISCOVERED, IN_PROGRESS, VERIFIED, FALSE_POSITIVE, OUT_OF_SCOPE.",
+					},
+					"severity": map[string]any{
+						"type":        "string",
+						"description": "Optional severity filter: critical, high, medium, low, info.",
+					},
+					"limit": map[string]any{
+						"type":        "integer",
+						"description": "Maximum number of findings to return (default 40, max 100).",
+					},
+					"db_path": dbPathProp,
+				},
+			},
+		},
+		{
+			Name:        "get_evidence_by_id",
+			Description: "Retrieves exact provenance records (source tool, raw file path, SHA-256 hash, timestamp, analyst notes) for an evidence ID (ev_...), finding ID (find_...), or edge ID (ed_...).",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"id": map[string]any{
+						"type":        "string",
+						"description": "Evidence ID (ev_...), Finding ID (find_...), Edge ID (ed_...), or Node ID.",
+					},
+					"db_path": dbPathProp,
+				},
+				"required": []string{"id"},
+			},
+		},
+		{
+			Name:        "ingest_scan_output",
+			Description: "Deterministically parses and ingests structured tool output files or directories (Nmap -oX XML, ffuf -of json, Nuclei -jsonl) into the SQLite graph with SHA-256/offset idempotency.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"path": map[string]any{
+						"type":        "string",
+						"description": "Path to a structured scan file or directory to ingest.",
+					},
+					"db_path": dbPathProp,
+				},
+				"required": []string{"path"},
+			},
+		},
+		{
+			Name:        "record_analyst_observation",
+			Description: "Records a validated observation, triage status transition (VERIFIED, FALSE_POSITIVE, OUT_OF_SCOPE, IN_PROGRESS), or host access_level change (NONE, USER, ADMIN) with full provenance.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"action": map[string]any{
+						"type":        "string",
+						"description": "One of: add_note, set_status, set_host_access.",
+						"enum":        []string{"add_note", "set_status", "set_host_access"},
+					},
+					"target": map[string]any{
+						"type":        "string",
+						"description": "For add_note / set_host_access: target IP, FQDN, node ID, or canonical_key.",
+					},
+					"target_id": map[string]any{
+						"type":        "string",
+						"description": "For set_status: finding ID (find_...) or edge ID (ed_...).",
+					},
+					"title": map[string]any{
+						"type":        "string",
+						"description": "For add_note: concise finding or observation title.",
+					},
+					"severity": map[string]any{
+						"type":        "string",
+						"description": "For add_note: info, low, medium, high, critical.",
+					},
+					"details": map[string]any{
+						"type":        "string",
+						"description": "For add_note / set_status: technical evidence or justification.",
+					},
+					"status": map[string]any{
+						"type":        "string",
+						"description": "For set_status: IN_PROGRESS, VERIFIED, FALSE_POSITIVE, OUT_OF_SCOPE.",
+					},
+					"access_level": map[string]any{
+						"type":        "string",
+						"description": "For set_host_access: NONE, USER, ADMIN.",
+					},
+					"db_path": dbPathProp,
+				},
+				"required": []string{"action"},
+			},
+		},
+	}
+}
+
+func (s *Server) executeTool(ctx context.Context, name string, args map[string]any) CallToolResult {
+	var data any
+	var err error
+
+	switch name {
+	case "get_engagement_overview":
+		data, err = s.handleOverview(ctx, args)
+	case "get_host_context":
+		data, err = s.handleHostContext(ctx, args)
+	case "find_coverage_gaps":
+		data, err = s.handleCoverageGaps(ctx, args)
+	case "list_findings":
+		data, err = s.handleListFindings(ctx, args)
+	case "get_evidence_by_id":
+		data, err = s.handleGetEvidence(ctx, args)
+	case "ingest_scan_output":
+		data, err = s.handleIngestOutput(ctx, args)
+	case "record_analyst_observation":
+		data, err = s.handleRecordObservation(ctx, args)
+	default:
+		return errorToolResult(fmt.Sprintf("άγνωστο εργαλείο MCP: %s", name))
+	}
+
+	if err != nil {
+		return errorToolResult(err.Error())
+	}
+
+	rawJSON, mErr := json.Marshal(data)
+	if mErr != nil {
+		return errorToolResult(mErr.Error())
+	}
+	return CallToolResult{
+		Content: []ToolContent{{
+			Type: "text",
+			Text: string(rawJSON),
+		}},
+	}
+}
+
+func errorToolResult(msg string) CallToolResult {
+	payload, _ := json.Marshal(map[string]string{"error": msg})
+	return CallToolResult{
+		Content: []ToolContent{{
+			Type: "text",
+			Text: string(payload),
+		}},
+		IsError: true,
+	}
+}
+
+func (s *Server) handleOverview(ctx context.Context, args map[string]any) (any, error) {
+	st, _, err := s.openDB(args)
+	if err != nil {
+		return nil, err
+	}
+	defer st.Close()
+
+	stats, err := st.Stats(ctx)
+	if err != nil {
+		return nil, err
+	}
+	hosts, err := st.ListHostSummaries(ctx)
+	if err != nil {
+		return nil, err
+	}
+	creds, err := st.ListCredentials(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if !s.cfg.IncludeRawSecrets {
+		for i := range creds {
+			if creds[i].SecretValue != "" {
+				creds[i].SecretValue = fmt.Sprintf("[REDACTED:%s]", creds[i].CredID)
+			}
+		}
+	}
+	pivots, err := st.ListPivotOpportunities(ctx)
+	if err != nil {
+		return nil, err
+	}
+	gaps, err := st.ListCoverageGaps(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	return map[string]any{
+		"stats":                     stats,
+		"hosts":                     hosts,
+		"credentials":               creds,
+		"pivot_opportunities_count": len(pivots),
+		"coverage_gaps_count":       len(gaps),
+	}, nil
+}
+
+func (s *Server) handleHostContext(ctx context.Context, args map[string]any) (any, error) {
+	target := stringArg(args, "target")
+	if target == "" {
+		return nil, fmt.Errorf("η παράμετρος 'target' είναι υποχρεωτική")
+	}
+	maxHops := intArg(args, "max_hops", 2, 1, 5)
+	maxNodes := intArg(args, "max_nodes", 40, 1, 100)
+
+	st, eng, err := s.openDB(args)
+	if err != nil {
+		return nil, err
+	}
+	defer st.Close()
+
+	rootKey, err := eng.ResolveTargetKey(ctx, target)
+	if err != nil {
+		return nil, err
+	}
+
+	return eng.TraceSubgraph(ctx, rootKey, maxHops, maxNodes, !s.cfg.IncludeRawSecrets)
+}
+
+func (s *Server) handleCoverageGaps(ctx context.Context, args map[string]any) (any, error) {
+	limit := intArg(args, "limit", 30, 1, 100)
+
+	st, _, err := s.openDB(args)
+	if err != nil {
+		return nil, err
+	}
+	defer st.Close()
+
+	pivots, err := st.ListPivotOpportunities(ctx)
+	if err != nil {
+		return nil, err
+	}
+	gaps, err := st.ListCoverageGaps(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	omittedCount := 0
+	if len(gaps) > limit {
+		omittedCount = len(gaps) - limit
+		gaps = gaps[:limit]
+	}
+
+	return map[string]any{
+		"pivot_opportunities":    pivots,
+		"untested_nodes":         gaps,
+		"omitted_untested_count": omittedCount,
+	}, nil
+}
+
+func (s *Server) handleListFindings(ctx context.Context, args map[string]any) (any, error) {
+	statusFilter := strings.ToUpper(stringArg(args, "status"))
+	sevFilter := strings.ToLower(stringArg(args, "severity"))
+	limit := intArg(args, "limit", 40, 1, 100)
+
+	st, _, err := s.openDB(args)
+	if err != nil {
+		return nil, err
+	}
+	defer st.Close()
+
+	all, err := st.ListFindings(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	var filtered []store.FindingRow
+	for _, f := range all {
+		if statusFilter != "" && !strings.EqualFold(f.Status, statusFilter) {
+			continue
+		}
+		if sevFilter != "" && !strings.EqualFold(f.Severity, sevFilter) {
+			continue
+		}
+		filtered = append(filtered, f)
+	}
+
+	omitted := 0
+	if len(filtered) > limit {
+		omitted = len(filtered) - limit
+		filtered = filtered[:limit]
+	}
+
+	return map[string]any{
+		"findings":      filtered,
+		"returned":      len(filtered),
+		"omitted_count": omitted,
+	}, nil
+}
+
+func (s *Server) handleGetEvidence(ctx context.Context, args map[string]any) (any, error) {
+	id := stringArg(args, "id")
+	if id == "" {
+		return nil, fmt.Errorf("η παράμετρος 'id' είναι υποχρεωτική")
+	}
+
+	st, _, err := s.openDB(args)
+	if err != nil {
+		return nil, err
+	}
+	defer st.Close()
+
+	records, err := st.GetEvidenceByIDOrRef(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if len(records) == 0 {
+		return nil, fmt.Errorf("δεν βρέθηκαν εγγραφές evidence για το %q", id)
+	}
+
+	return map[string]any{
+		"query_id": id,
+		"evidence": records,
+	}, nil
+}
+
+func (s *Server) handleIngestOutput(ctx context.Context, args map[string]any) (any, error) {
+	path := stringArg(args, "path")
+	if path == "" {
+		return nil, fmt.Errorf("η παράμετρος 'path' είναι υποχρεωτική")
+	}
+
+	st, eng, err := s.openDB(args)
+	if err != nil {
+		return nil, err
+	}
+	defer st.Close()
+
+	router := ingest.NewRouter(eng)
+	reports, err := router.IngestPath(ctx, path)
+	if err != nil {
+		return nil, err
+	}
+
+	var ingested, skipped int
+	var details []map[string]any
+	for _, r := range reports {
+		if r.Result.SkippedDuplicate {
+			skipped++
+		} else {
+			ingested++
+		}
+		details = append(details, map[string]any{
+			"file":              r.FilePath,
+			"format":            r.Format,
+			"evidence_id":       r.Result.EvidenceID,
+			"skipped_duplicate": r.Result.SkippedDuplicate,
+			"nodes_touched":     r.Result.NodesTouched,
+			"edges_touched":     r.Result.EdgesTouched,
+		})
+	}
+
+	return map[string]any{
+		"ingested_files": ingested,
+		"skipped_files":  skipped,
+		"reports":        details,
+	}, nil
+}
+
+func (s *Server) handleRecordObservation(ctx context.Context, args map[string]any) (any, error) {
+	action := strings.ToLower(stringArg(args, "action"))
+	if action == "" {
+		return nil, fmt.Errorf("η παράμετρος 'action' είναι υποχρεωτική")
+	}
+
+	st, eng, err := s.openDB(args)
+	if err != nil {
+		return nil, err
+	}
+	defer st.Close()
+
+	switch action {
+	case "add_note":
+		target := stringArg(args, "target")
+		title := stringArg(args, "title")
+		details := stringArg(args, "details")
+		sev := strings.ToLower(stringArg(args, "severity"))
+		if sev == "" {
+			sev = "info"
+		}
+		if target == "" || title == "" {
+			return nil, fmt.Errorf("το add_note απαιτεί 'target' και 'title'")
+		}
+
+		var mut model.GraphMutation
+		targetKey, err := ensureMCPTarget(ctx, st, eng, &mut, target)
+		if err != nil {
+			return nil, err
+		}
+		slug := canon.DeterministicID("obs", title)
+		findKey := canon.FindingKey(targetKey, slug)
+		props := map[string]any{
+			"detector_id": "mcp-observation",
+			"severity":    sev,
+			"matched_at":  target,
+		}
+		if details != "" {
+			props["description"] = details
+		}
+		mut.Nodes = append(mut.Nodes, model.NodeInput{
+			Type:         model.NodeFinding,
+			CanonicalKey: findKey,
+			Label:        title,
+			Properties:   props,
+		})
+		mut.Edges = append(mut.Edges, model.EdgeInput{
+			SourceKey:  targetKey,
+			TargetKey:  findKey,
+			Relation:   model.RelHasFinding,
+			Status:     model.StatusVerified,
+			Confidence: 95,
+		})
+
+		res, err := eng.ApplyMutations(ctx, []model.GraphMutation{mut}, model.SourceMeta{
+			ToolName: "mcp_agent",
+			IsManual: true,
+			Notes:    details,
+		})
+		if err != nil {
+			return nil, err
+		}
+		fNode, _ := st.GetNodeByCanonicalKey(ctx, findKey)
+		fID := findKey
+		if fNode != nil {
+			fID = fNode.ID
+		}
+		return map[string]any{
+			"status":      "recorded",
+			"finding_id":  fID,
+			"target_key":  targetKey,
+			"evidence_id": res.EvidenceID,
+		}, nil
+
+	case "set_status":
+		targetID := stringArg(args, "target_id")
+		if targetID == "" {
+			targetID = stringArg(args, "target")
+		}
+		statusStr := strings.ToUpper(stringArg(args, "status"))
+		details := stringArg(args, "details")
+		if targetID == "" || statusStr == "" {
+			return nil, fmt.Errorf("το set_status απαιτεί 'target_id' και 'status'")
+		}
+		if len(strings.TrimSpace(details)) < 4 {
+			return nil, fmt.Errorf("το set_status απαιτεί τεκμηρίωση στο πεδίο 'details'")
+		}
+		updated, err := eng.SetStatusByID(ctx, targetID, model.EdgeStatus(statusStr), "[mcp_agent] "+details)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{
+			"status":        "updated",
+			"target_id":     targetID,
+			"new_status":    statusStr,
+			"edges_updated": updated,
+		}, nil
+
+	case "set_host_access":
+		target := stringArg(args, "target")
+		level := strings.ToUpper(stringArg(args, "access_level"))
+		if target == "" || level == "" {
+			return nil, fmt.Errorf("το set_host_access απαιτεί 'target' και 'access_level'")
+		}
+		if err := eng.SetHostAccessLevel(ctx, target, level); err != nil {
+			return nil, err
+		}
+		return map[string]any{
+			"status":       "updated",
+			"target":       target,
+			"access_level": level,
+		}, nil
+
+	default:
+		return nil, fmt.Errorf("μη υποστηριζόμενο action %q (επιτρεπτά: add_note, set_status, set_host_access)", action)
+	}
+}
+
+func ensureMCPTarget(
+	ctx context.Context,
+	st *store.Store,
+	eng *engine.Engine,
+	mut *model.GraphMutation,
+	rawRef string,
+) (string, error) {
+	resolvedKey, err := eng.ResolveTargetKey(ctx, rawRef)
+	if err != nil {
+		return "", err
+	}
+	if _, err := st.GetNodeByCanonicalKey(ctx, resolvedKey); err == nil {
+		return resolvedKey, nil
+	}
+	if strings.HasPrefix(resolvedKey, "host:") {
+		ip := strings.TrimPrefix(resolvedKey, "host:")
+		mut.Nodes = append(mut.Nodes, model.NodeInput{
+			Type:         model.NodeHost,
+			CanonicalKey: resolvedKey,
+			Label:        ip,
+			Properties:   map[string]any{"ip": ip, "access_level": "NONE"},
+			Aliases:      []model.AliasInput{{Type: model.AliasIP, Value: ip}},
+		})
+		return resolvedKey, nil
+	}
+	if strings.HasPrefix(resolvedKey, "vhost:") {
+		fqdn := strings.TrimPrefix(resolvedKey, "vhost:")
+		mut.Nodes = append(mut.Nodes, model.NodeInput{
+			Type:         model.NodeVHost,
+			CanonicalKey: resolvedKey,
+			Label:        fqdn,
+			Properties:   map[string]any{"fqdn": fqdn},
+		})
+		return resolvedKey, nil
+	}
+	return "", fmt.Errorf("ο στόχος %q δεν υπάρχει στη βάση", rawRef)
+}
+
+func stringArg(args map[string]any, key string) string {
+	if args == nil {
+		return ""
+	}
+	if v, ok := args[key].(string); ok {
+		return strings.TrimSpace(v)
+	}
+	return ""
+}
+
+func intArg(args map[string]any, key string, defVal, minVal, maxVal int) int {
+	if args == nil {
+		return defVal
+	}
+	var val int
+	found := false
+	switch typed := args[key].(type) {
+	case float64:
+		val = int(typed)
+		found = true
+	case int:
+		val = typed
+		found = true
+	}
+	if !found {
+		return defVal
+	}
+	if val < minVal {
+		return minVal
+	}
+	if val > maxVal {
+		return maxVal
+	}
+	return val
+}

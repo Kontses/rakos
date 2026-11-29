@@ -6,7 +6,7 @@
 
 ---
 
-## 1. Τι Ακριβώς Έχουμε Υλοποιήσει (Milestones 1 & 2)
+## 1. Τι Ακριβώς Έχουμε Υλοποιήσει (Milestones 1, 2 & 3)
 
 ### Πυρήνας Γραφήματος & Αποθήκευσης (Milestone 1)
 * **Pure-Go SQLite Engine (`internal/store`):** Ενσωματωμένη SQLite (`modernc.org/sqlite` με `CGO_ENABLED=0`) σε `WAL` mode για ταυτόχρονη ανάγνωση/εγγραφή χωρίς εξωτερικές υπηρεσίες.
@@ -26,7 +26,12 @@
 ### Passive Watcher Daemon & Zero-Friction CLI (Milestone 2)
 * **Auto-Detecting Ingestion Router (`internal/ingest`):** Αναγνωρίζει αυτόματα τον τύπο κάθε αρχείου από τη δομή/περιεχόμενό του (ανεξάρτητα από το όνομα αρχείου) και εντοπίζει ημιτελή αρχεία (`ErrFileIncomplete`) χωρίς crashes.
 * **Directory Watcher με Settling Window (`internal/watcher`):** Παρακολουθεί αναδρομικά όλους τους υποφακέλους μέσω `fsnotify`, ενσωματώνει δυναμικά νέους φακέλους την ώρα που δημιουργούνται και περιμένει να σταθεροποιηθούν τα `size` και `mtime` (debounce `750ms`) πριν την εισαγωγή.
-* **Πλήρες CLI (`internal/cli`, `cmd/secmind`):** 15 υποεντολές για αυτόματη εισαγωγή, ζωντανή παρακολούθηση, ερωτήματα κάλυψης/pivots και γρήγορη χειροκίνητη καταχώριση του 20% των παρατηρήσεων ενός pentester.
+* **Πλήρες CLI (`internal/cli`, `cmd/secmind`):** 16 υποεντολές για αυτόματη εισαγωγή, ζωντανή παρακολούθηση, ερωτήματα κάλυψης/pivots και γρήγορη χειροκίνητη καταχώριση του 20% των παρατηρήσεων ενός pentester.
+
+### MCP Server & Ενσωμάτωση με AI Agents (`agy` στο Kali & Ollama — Milestone 3)
+* **JSON-RPC 2.0 MCP Server (`internal/mcp`):** Εντολή `secmind mcp` (μέσω `stdio`) συμβατή με το Antigravity (`agy`), Claude Code, Cursor και local MCP hosts.
+* **7 Εξειδικευμένα MCP Tools:** Read-first αρχιτεκτονική με token budgeting (`max_nodes` + `omitted_summary`), OpSec Secret Redaction (`[REDACTED:cred_...]`) και ντετερμινιστικό `ingest_scan_output`.
+* **Αυτόματο `agy` Workspace Scaffolding:** Η εντολή `secmind init ./target --agy` δημιουργεί αυτόματα το `.agents/skills/secmind-pentest/SKILL.md` ώστε το `agy` CLI (π.χ. με Gemini Flash στο Kali) να γνωρίζει αυτόματα όλη τη ροή εργασίας.
 
 ---
 
@@ -166,7 +171,45 @@ SELECT * FROM v_coverage_gaps;
 
 ---
 
-## 4. Εκτέλεση Δοκιμών (Automated Tests)
+## 4. Σύνδεση με AI Agents (`agy` CLI στο Kali & Τοπικό Ollama)
+
+### Α. Εφάπαξ Δήλωση του MCP Server στο Antigravity (`agy`)
+Στο Kali Linux (ή στα Windows), πρόσθεσε το `secmind` στο `~/.gemini/config/mcp_config.json` (υπάρχει έτοιμο αρχείο στο `integrations/agy/mcp_config.json`):
+```json
+{
+  "mcpServers": {
+    "secmind": {
+      "command": "secmind",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+> **OpSec Σημείωση:** Εξ ορισμού, το `secmind mcp` αντικαθιστά όλα τα passwords/hashes με `[REDACTED:cred_...]` ώστε αν τρέχεις cloud μοντέλο (π.χ. **Gemini Flash** στο `agy`) να μη διαρρέουν ποτέ μυστικά εκτός μηχανήματος. Αν χρησιμοποιείς 100% τοπικό μοντέλο (π.χ. **Ollama**) και θέλεις το μοντέλο να βλέπει τις ωμές τιμές, μπορείς να περάσεις `"args": ["mcp", "--include-raw-secrets"]`.
+
+### Β. Εκκίνηση Engagement με Αυτόματο `agy` Skill
+Όταν ξεκινάς νέο target στο Kali:
+```bash
+secmind init ./htb-target --agy
+cd ./htb-target
+agy
+```
+Το `--agy` δημιουργεί αυτόματα το `.agents/skills/secmind-pentest/SKILL.md`. Μόλις ανοίξεις το `agy`, φορτώνει τόσο τα 7 MCP εργαλεία του SecMind όσο και τις οδηγίες του Skill!
+
+### Γ. Τα 7 Διαθέσιμα Εργαλεία του `secmind mcp`
+| MCP Tool | Ρόλος |
+| :--- | :--- |
+| `get_engagement_overview` | Επιστρέφει στατιστικά γραφήματος, λίστα hosts, redacted credentials και πλήθος κενών/pivots. |
+| `get_host_context` | Cycle-safe υπογράφημα γύρω από IP/VHost με scoring, `max_nodes` budget & `omitted_summary`. |
+| `find_coverage_gaps` | Εντοπίζει ευκαιρίες pivot (valid credentials χωρίς shell) και ανεξερεύνητες υπηρεσίες/endpoints. |
+| `list_findings` | Λίστα ευρημάτων με φίλτρα `status` και `severity` + πηγές τεκμηρίωσης. |
+| `get_evidence_by_id` | Ακριβή στοιχεία provenance (`raw_file_path`, `sha256_hash`, `notes`) ανά `ev_`, `find_` ή `ed_`. |
+| `ingest_scan_output` | Ντετερμινιστική εισαγωγή αρχείου/φακέλου (`nmap`/`ffuf`/`nuclei`) κατευθείαν από τον AI Agent. |
+| `record_analyst_observation` | Καταχώριση επιβεβαιωμένων ευρημάτων (`add_note`), triage (`set_status`) και πρόσβασης (`set_host_access`). |
+
+---
+
+## 5. Εκτέλεση Δοκιμών (Automated Tests)
 
 ```powershell
 go test -v ./...
@@ -174,11 +217,11 @@ go test -v ./...
 
 ---
 
-## 5. Οδικός Χάρτης (Roadmap)
+## 6. Οδικός Χάρτης (Roadmap)
 
 - [x] **Milestone 1:** Core SQLite WAL Engine (5 πίνακες + 4 Views), Canonicalizer, State Precedence Lattice & Pure Parsers (`nmap`, `ffuf`, `nuclei`).
 - [x] **Milestone 2:** Auto-Detecting Router, `fsnotify` Watcher Daemon με Settling Window & πλήρες Zero-Friction CLI.
-- [ ] **Milestone 3:** MCP Server (`secmind mcp` over JSON-RPC stdio) + έτοιμο Skill για αυτοματοποίηση με το `agy` CLI (Gemini Flash / Ollama) στο Kali.
+- [x] **Milestone 3:** MCP Server (`secmind mcp` over JSON-RPC stdio) + αυτόματο Skill (`--agy`) για αυτοματοποίηση με το `agy` CLI (Gemini Flash / Ollama) στο Kali.
 - [ ] **Milestone 4:** Parser για NetExec (`nxc`) + `secmind export --markdown` για αυτόματη παραγωγή αναφοράς με SHA-256 provenance references.
 
 Για τις εσωτερικές αρχιτεκτονικές προδιαγραφές και τα invariants του συστήματος, δες το [DESIGN.md](DESIGN.md).
