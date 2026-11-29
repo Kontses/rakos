@@ -1,4 +1,4 @@
-﻿# Αυτόματο script εγκατάστασης του SecMind για Windows 11 (PowerShell)
+# Αυτόματο script εγκατάστασης του SecMind για Windows 11 (PowerShell)
 $ErrorActionPreference = "Stop"
 
 Write-Host "[*] Έλεγχος Go toolchain..."
