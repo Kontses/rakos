@@ -6,7 +6,7 @@
 
 ---
 
-## 1. Τι Ακριβώς Έχουμε Υλοποιήσει (`v0.5.0` — Ontology v2 & 3-Tier Ingestion)
+## 1. Τι Ακριβώς Έχουμε Υλοποιήσει (`v0.6.0` — Ontology v2, 3-Tier Ingestion & Opt-In Graph UI)
 
 ### Πυρήνας Γραφήματος & Αποθήκευσης
 * **Pure-Go SQLite Engine (`internal/store`):** Ενσωματωμένη SQLite (`modernc.org/sqlite` με `CGO_ENABLED=0`) σε `WAL` mode για ταυτόχρονη ανάγνωση/εγγραφή χωρίς εξωτερικές υπηρεσίες.
@@ -36,6 +36,7 @@
 * **8 Εξειδικευμένα MCP Tools:** Read-first αρχιτεκτονική με token budgeting (`max_nodes` + `omitted_summary`), OpSec Secret Redaction (`[REDACTED:cred_...]`), ντετερμινιστικό `ingest_scan_output` και `export_markdown_report`.
 * **Αυτόματο `agy` Workspace Scaffolding:** Η εντολή `secmind init ./target --agy` δημιουργεί αυτόματα το `.agents/skills/secmind-pentest/SKILL.md` ώστε το `agy` CLI (π.χ. με Gemini Flash στο Kali) να γνωρίζει αυτόματα όλη τη ροή εργασίας.
 * **Markdown Report & Provenance Exporter (`internal/report`):** Εντολή `secmind export -o report.md` που παράγει έτοιμη τεχνική αναφορά με πίνακα συστημάτων, ταξινομημένα ευρήματα ανά κρισιμότητα και πλήρες μητρώο πειστηρίων SHA-256.
+* **Προαιρετικό Query-First Graph UI (`internal/ui` — `secmind ui`):** 100% offline, ενσωματωμένο μέσα στο ίδιο εκτελέσιμο (`//go:embed`), δεμένο αποκλειστικά στο `127.0.0.1`. Ανοίγει σε καθαρό καμβά (System Light/Dark mode) με Instant Autocomplete, 4 στοχευμένους φακούς (**Τοπολογία & Pivoting**, **Credential Blast Radius** με πράσινες/κόκκινες/γκρι-διακεκομμένες `UNTESTED` ακμές, **Attack Path** και **Host Focus**), δεξί Side-Panel για ports/endpoints/SHA-256, και 1-κλικ αποθήκευση `2x` PNG κατευθείαν στον φάκελο `evidence/`!
 
 ---
 
@@ -204,6 +205,19 @@ SELECT * FROM v_pivots;
 SELECT * FROM v_coverage_gaps;
 ```
 
+### Βήμα 6 (Προαιρετικό): Οπτική Εξερεύνηση Γραφήματος (`secmind ui`)
+Όλο το SecMind δουλεύει 100% από το τερματικό χωρίς κανένα GUI. **Μόνο όποτε θέλεις οπτική εικόνα** των συνδέσεων (όπως στο BloodHound, αλλά χωρίς θόρυβο), τρέχεις:
+```bash
+# Εκκίνηση του τοπικού Graph Explorer στο http://127.0.0.1:8484 (και άνοιγμα στον browser)
+secmind ui --open
+
+# Ή παράλληλα μαζί με τον Watcher σε ένα τερματικό:
+secmind watch . --ui
+```
+* Ανοίγει σε καθαρή οθόνη αναζήτησης (προσαρμόζεται αυτόματα σε Light/Dark θέμα συστήματος).
+* Επιλέγεις **Τοπολογία & Pivoting**, **Blast Radius** (Πράσινο `VALID`, Κόκκινο `FAILED`, Γκρι Διακεκομμένο `UNTESTED`), **Attack Path** ή **Host Focus**, ενώ τα ports/banners/endpoints εμφανίζονται καθαρά στο δεξί Side-Panel όταν κάνεις κλικ σε κόμβο.
+* Με το κουμπί **`Save PNG -> evidence/`**, αποθηκεύεις το διάγραμμα της αλυσίδας επίθεσης κατευθείαν μέσα στον φάκελο `evidence/` του στόχου!
+
 ---
 
 ## 4. Σύνδεση με AI Agents (`agy` CLI στο Kali & Τοπικό Ollama)
@@ -259,6 +273,7 @@ go test -v ./...
 - [x] **Milestone 2:** Auto-Detecting Router, `fsnotify` Watcher Daemon με Settling Window & πλήρες Zero-Friction CLI.
 - [x] **Milestone 3:** MCP Server (`secmind mcp` over JSON-RPC stdio) + αυτόματο Skill (`--agy`) για αυτοματοποίηση με το `agy` CLI (Gemini Flash / Ollama) στο Kali.
 - [x] **Milestone 4:** Parser για NetExec (`nxc`) + `secmind export` για αυτόματη παραγωγή Markdown αναφοράς με SHA-256 provenance references.
-- [x] **Milestone 5 (`v0.5.0`):** Ontology v2 (`IDENTITY`, `SECRET`, `SUBNET`, `FINDING.category`) & 3-Tier Ingestion (`potfile`, `Certipy JSON`, scoped `import-nxc`, `add pivot/access/local-port`, `attach` & `promote`).
+- [x] **Milestone 5 (`v0.5.0`–`v0.5.1`):** Ontology v2 (`IDENTITY`, `SECRET`, `SUBNET`, `FINDING.category`), 3-Tier Ingestion (`potfile`, `Certipy JSON`, scoped `import-nxc`, `add pivot/access/local-port`, `attach` & `promote`) & Kali `~/Targets` tuning.
+- [x] **Milestone 6 (`v0.6.0`):** Προαιρετικό, 100% offline Query-First Graph UI (`secmind ui`) ενσωματωμένο στο ίδιο single binary (`Topology`, `Blast Radius`, `Attack Path`, Side-Panel & PNG export στο `evidence/`).
 
 Για τις εσωτερικές αρχιτεκτονικές προδιαγραφές και τα invariants του συστήματος, δες το [DESIGN.md](DESIGN.md).

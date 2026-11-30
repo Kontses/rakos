@@ -23,11 +23,12 @@ import (
 	"github.com/Kontses/SecMind/internal/model"
 	"github.com/Kontses/SecMind/internal/report"
 	"github.com/Kontses/SecMind/internal/store"
+	"github.com/Kontses/SecMind/internal/ui"
 	"github.com/Kontses/SecMind/internal/watcher"
 )
 
 // Version είναι η τρέχουσα έκδοση του εκτελέσιμου SecMind.
-const Version = "0.5.1"
+const Version = "0.6.0"
 
 // App εκτελεί τις εντολές γραμμής εντολών του SecMind.
 type App struct {
@@ -115,6 +116,8 @@ func (a *App) Run(ctx context.Context, args []string) error {
 		return a.cmdTrace(ctx, dbPath, subArgs)
 	case "export":
 		return a.cmdExport(ctx, dbPath, subArgs)
+	case "ui", "gui":
+		return a.cmdUI(ctx, dbPath, subArgs)
 	case "mcp":
 		return a.cmdMCP(ctx, dbPath, subArgs)
 	default:
@@ -248,6 +251,8 @@ func (a *App) cmdWatch(ctx context.Context, dbPath string, args []string) error 
 	fs := flag.NewFlagSet("watch", flag.ContinueOnError)
 	fs.SetOutput(a.Err)
 	settle := fs.Duration("settle", 750*time.Millisecond, "χρόνος σταθεροποίησης αρχείου (debounce)")
+	withUI := fs.Bool("ui", false, "προαιρετική παράλληλη εκκίνηση του τοπικού Graph UI (127.0.0.1)")
+	uiPort := fs.Int("ui-port", 8484, "θύρα του προαιρετικού Graph UI όταν δοθεί --ui")
 	if err := fs.Parse(reorderFlagsFirst(args)); err != nil {
 		return err
 	}
@@ -287,6 +292,20 @@ func (a *App) cmdWatch(ctx context.Context, dbPath string, args []string) error 
 
 	sigCtx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
+	if *withUI {
+		uiAddr := fmt.Sprintf("127.0.0.1:%d", *uiPort)
+		uiSrv := ui.NewServer(ui.Config{
+			Addr:   uiAddr,
+			DBPath: dbPath,
+		})
+		go func() {
+			if uErr := uiSrv.ListenAndServe(sigCtx); uErr != nil {
+				fmt.Fprintf(a.Err, "[!] σφάλμα Graph UI: %v\n", uErr)
+			}
+		}()
+		fmt.Fprintf(a.Out, "SecMind Graph UI ενεργό στο http://%s\n", uiAddr)
+	}
 
 	fmt.Fprintf(a.Out, "SecMind Watcher ενεργός στο %q (βάση: %s, settle: %s). Πάτησε Ctrl+C για τερματισμό.\n",
 		filepath.Clean(watchDir), dbPath, settle.String())
@@ -805,7 +824,8 @@ func reorderFlagsFirst(args []string) []string {
 func isBooleanFlag(f string) bool {
 	switch f {
 	case "--json", "-json", "--verified", "-verified", "--expose-secrets", "-expose-secrets",
-		"--agy", "-agy", "--include-raw-secrets", "-include-raw-secrets", "--verified-only", "-verified-only":
+		"--agy", "-agy", "--include-raw-secrets", "-include-raw-secrets", "--verified-only", "-verified-only",
+		"--open", "-open", "--ui", "-ui":
 		return true
 	default:
 		return false
@@ -900,16 +920,17 @@ func minInt(a, b int) int {
 }
 
 func (a *App) printUsage() {
-	fmt.Fprintln(a.Out, `SecMind — Local Graph-Based State & Context Engine (v0.5.0)
+	fmt.Fprintln(a.Out, `SecMind — Local Graph-Based State & Context Engine (v0.6.0)
 
 Χρήση:
   secmind [--db engagement.db] <εντολή> [επιλογές]
 
-Tier 1 — Αυτόματη Εισαγωγή & AI Server:
+Tier 1 — Αυτόματη Εισαγωγή, AI Server & Προαιρετικό Graph UI:
   init [dir] [--agy]             Δημιουργία φακέλων engagement, βάσης & (προαιρετικά) Agy Skill
   ingest <file_or_dir>           Εισαγωγή δομημένων αρχείων (nmap, ffuf, nuclei, netexec, certipy, potfile)
   import-nxc <db> [--subnet C]   Ασφαλής read-only εισαγωγή από NetExec SQLite DB με φίλτρο scope
-  watch [dir] [--settle 750ms]   Παθητική παρακολούθηση φακέλου με debounce & live ingestion
+  watch [dir] [--ui]             Παθητική παρακολούθηση φακέλου (προαιρετικά --ui για παράλληλο Graph UI)
+  ui [--port 8484] [--open]      Προαιρετική οπτική προβολή γραφήματος (127.0.0.1, Query-First 4 Lenses)
   mcp [--include-raw-secrets]    Εκκίνηση του MCP Server (JSON-RPC 2.0 over stdio για agy / Ollama)
 
 Tier 2 — Micro-CLI (Γρήγορες 1-line Καταχωρίσεις Loot & Pivoting):
