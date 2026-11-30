@@ -27,7 +27,7 @@ import (
 )
 
 // Version είναι η τρέχουσα έκδοση του εκτελέσιμου SecMind.
-const Version = "0.5.0"
+const Version = "0.5.1"
 
 // App εκτελεί τις εντολές γραμμής εντολών του SecMind.
 type App struct {
@@ -43,7 +43,7 @@ func NewApp(out, errOut io.Writer) *App {
 
 // Run επεξεργάζεται τα ορίσματα γραμμής εντολών και εκτελεί την αντίστοιχη υποεντολή.
 func (a *App) Run(ctx context.Context, args []string) error {
-	dbPath, rest := extractGlobalDBFlag(args)
+	explicitDB, rest := extractGlobalDBFlag(args)
 	if len(rest) == 0 {
 		a.printUsage()
 		return nil
@@ -51,6 +51,18 @@ func (a *App) Run(ctx context.Context, args []string) error {
 
 	sub := rest[0]
 	subArgs := rest[1:]
+
+	dbPath := explicitDB
+	if dbPath == "" {
+		if sub == "init" {
+			dbPath = strings.TrimSpace(os.Getenv("SECMIND_DB"))
+			if dbPath == "" {
+				dbPath = "engagement.db"
+			}
+		} else {
+			dbPath = DiscoverDBPath("")
+		}
+	}
 
 	switch sub {
 	case "help", "-h", "--help":
@@ -110,13 +122,9 @@ func (a *App) Run(ctx context.Context, args []string) error {
 	}
 }
 
-// extractGlobalDBFlag επιτρέπει τη χρήση του --db οπουδήποτε στη γραμμή εντολών ή μέσω $SECMIND_DB.
+// extractGlobalDBFlag εξάγει το explicit --db flag αν δόθηκε (αλλιώς επιστρέφει "" ώστε το Run να καλέσει DiscoverDBPath).
 func extractGlobalDBFlag(args []string) (string, []string) {
-	dbPath := strings.TrimSpace(os.Getenv("SECMIND_DB"))
-	if dbPath == "" {
-		dbPath = "engagement.db"
-	}
-
+	dbPath := ""
 	var cleaned []string
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
@@ -155,7 +163,7 @@ func (a *App) cmdInit(ctx context.Context, dbPath string, args []string) error {
 		targetDir = fs.Arg(0)
 	}
 
-	for _, subDir := range []string{"scans", "web", "findings", "loot"} {
+	for _, subDir := range []string{"recon", "exploits", "loot", "evidence"} {
 		full := filepath.Join(targetDir, subDir)
 		if err := os.MkdirAll(full, 0o755); err != nil {
 			return fmt.Errorf("δημιουργία φακέλου %s: %w", full, err)
@@ -190,7 +198,7 @@ func (a *App) cmdInit(ctx context.Context, dbPath string, args []string) error {
 	}
 
 	fmt.Fprintf(a.Out, "Αρχικοποιήθηκε το workspace στο %s\n", filepath.Clean(targetDir))
-	fmt.Fprintf(a.Out, "  Φάκελοι : scans/, web/, findings/, loot/\n")
+	fmt.Fprintf(a.Out, "  Φάκελοι : recon/, exploits/, loot/, evidence/\n")
 	if *withAgy {
 		fmt.Fprintf(a.Out, "  AI Skill: .agents/skills/secmind-pentest/SKILL.md\n")
 	}
@@ -544,8 +552,9 @@ func (a *App) cmdNote(ctx context.Context, dbPath string, args []string) error {
 	if err := fs.Parse(reorderFlagsFirst(args)); err != nil {
 		return err
 	}
-	if strings.TrimSpace(*target) == "" || strings.TrimSpace(*title) == "" {
-		return errors.New("χρήση: secmind note --target <ip_ή_id> --title \"<τίτλος>\" [--category VULN|PRIVESC|AD_ABUSE] [--severity high] [-d \"λεπτομέρειες\"]")
+	effTarget := TargetOrEnv(*target)
+	if effTarget == "" || strings.TrimSpace(*title) == "" {
+		return errors.New("χρήση: secmind note [--target <ip_ή_$TARGET>] --title \"<τίτλος>\" [--category VULN|PRIVESC|AD_ABUSE] [--severity high] [-d \"λεπτομέρειες\"]")
 	}
 
 	st, eng, err := openEngine(dbPath)
@@ -555,7 +564,7 @@ func (a *App) cmdNote(ctx context.Context, dbPath string, args []string) error {
 	defer st.Close()
 
 	var mut model.GraphMutation
-	targetKey, err := ensureTargetExistsOrBuild(ctx, st, eng, &mut, *target)
+	targetKey, err := ensureTargetExistsOrBuild(ctx, st, eng, &mut, effTarget)
 	if err != nil {
 		return err
 	}
@@ -566,7 +575,7 @@ func (a *App) cmdNote(ctx context.Context, dbPath string, args []string) error {
 		"category":    strings.ToUpper(strings.TrimSpace(*category)),
 		"detector_id": "manual-note",
 		"severity":    strings.ToLower(strings.TrimSpace(*severity)),
-		"matched_at":  *target,
+		"matched_at":  effTarget,
 	}
 	if *details != "" {
 		props["description"] = *details
@@ -615,13 +624,21 @@ func (a *App) cmdHostAction(ctx context.Context, dbPath string, args []string) e
 
 	switch args[0] {
 	case "set-access":
-		if len(args) < 3 {
-			return errors.New("χρήση: secmind host set-access <ip_ή_host_id> <NONE|USER|ADMIN>")
+		var hostRef, level string
+		if len(args) >= 3 {
+			hostRef = args[1]
+			level = args[2]
+		} else if len(args) == 2 {
+			hostRef = TargetOrEnv("")
+			level = args[1]
 		}
-		if err := eng.SetHostAccessLevel(ctx, args[1], args[2]); err != nil {
+		if hostRef == "" || level == "" {
+			return errors.New("χρήση: secmind host set-access [<ip_ή_$TARGET>] <NONE|USER_SHELL|LOCAL_ADMIN|SYSTEM_ROOT>")
+		}
+		if err := eng.SetHostAccessLevel(ctx, hostRef, level); err != nil {
 			return err
 		}
-		fmt.Fprintf(a.Out, "Το access_level του %s ορίστηκε σε %s\n", args[1], strings.ToUpper(args[2]))
+		fmt.Fprintf(a.Out, "Το access_level του %s ορίστηκε σε %s\n", hostRef, strings.ToUpper(level))
 		return nil
 
 	case "merge":
@@ -657,8 +674,14 @@ func (a *App) cmdTrace(ctx context.Context, dbPath string, args []string) error 
 	if err := fs.Parse(reorderFlagsFirst(args)); err != nil {
 		return err
 	}
-	if fs.NArg() == 0 {
-		return errors.New("χρήση: secmind trace <ip_ή_id_ή_key> [--hops 2] [--max-nodes 40] [--json]")
+	rawTarget := ""
+	if fs.NArg() > 0 {
+		rawTarget = fs.Arg(0)
+	} else {
+		rawTarget = TargetOrEnv("")
+	}
+	if rawTarget == "" {
+		return errors.New("χρήση: secmind trace [<ip_ή_$TARGET>] [--hops 2] [--max-nodes 40] [--json]")
 	}
 
 	st, eng, err := openEngine(dbPath)
@@ -667,7 +690,7 @@ func (a *App) cmdTrace(ctx context.Context, dbPath string, args []string) error 
 	}
 	defer st.Close()
 
-	rootKey, err := eng.ResolveTargetKey(ctx, fs.Arg(0))
+	rootKey, err := eng.ResolveTargetKey(ctx, rawTarget)
 	if err != nil {
 		return err
 	}

@@ -77,34 +77,37 @@ go build -trimpath -ldflags="-s -w" -o dist/secmind-linux-amd64 ./cmd/secmind
 
 ---
 
-## 3. Οδηγός Χειρισμού (Ροή Πραγματικού Engagement)
+## 3. Οδηγός Χειρισμού (Ροή Πραγματικού Engagement & `~/Targets`)
 
-Από προεπιλογή το SecMind χρησιμοποιεί το αρχείο `engagement.db` στον τρέχοντα φάκελο. Μπορείς να ορίσεις διαφορετική βάση είτε με `--db /path/to/project.db` σε οποιαδήποτε εντολή είτε μέσω της μεταβλητής περιβάλλοντος `export SECMIND_DB=/path/to/project.db`.
+Το SecMind βρίσκει αυτόματα το `engagement.db` με σειρά προτεραιότητας:
+1. Flag `--db` ή μεταβλητή `$SECMIND_DB`.
+2. `./engagement.db` στον τρέχοντα φάκελο ή **Git-style Walk-Up** στους γονικούς φακέλους (ώστε αν βρίσκεσαι μέσα στο `recon/` ή `exploits/` να μη φτιάχνει νέα βάση!).
+3. Αυτόματο fallback στο **`~/Targets/$TARGET/engagement.db`** αν έχεις ενεργή τη μεταβλητή `$TARGET` στο Zsh σου! *(Επίσης, αν παραλείψεις το `--target` / `--host` στις εντολές CLI, διαβάζεται αυτόματα το `$TARGET`!).*
 
 ### Βήμα 1: Αρχικοποίηση & Εκκίνηση του Watcher
-Σε ένα τερματικό στο Kali φτιάχνεις τον φάκελο του έργου και αφήνεις τον daemon να παρακολουθεί:
+Σε ένα τερματικό στο Kali φτιάχνεις τον φάκελο του έργου (`recon/`, `exploits/`, `loot/`, `evidence/`) και αφήνεις τον daemon να παρακολουθεί:
 ```bash
-secmind init ./corp-pentest
+secmind init ./corp-pentest --agy
 cd ./corp-pentest
 
-# Ξεκινά την παθητική παρακολούθηση όλων των υποφακέλων (scans/, web/, findings/, loot/)
+# Ξεκινά την παθητική παρακολούθηση όλων των υποφακέλων (recon/, exploits/, loot/, evidence/)
 secmind watch .
 ```
 
 ### Βήμα 2: Εκτέλεση Εργαλείων (Μηδενική Αλλαγή στη Ροή σου)
-Σε άλλα τερματικά (ή μέσω του `agy` AI agent) τρέχεις κανονικά τα εργαλεία σου σώζοντας δομημένα outputs μέσα στον φάκελο:
+Σε άλλα τερματικά (ή μέσω του `agy` AI agent) τρέχεις κανονικά τα εργαλεία σου σώζοντας δομημένα outputs μέσα στο `recon/` ή `loot/`:
 ```bash
-# 1. Port & Service Discovery (Nmap XML)
-nmap -sC -sV -O -oX scans/initial_tcp.xml 10.10.10.0/24
+# 1. Port & Service Discovery (το -oA παράγει .nmap για ανάγνωση και .xml για το SecMind!)
+nmap -sC -sV -O -oA recon/initial_tcp 10.10.10.0/24
 
 # 2. Web Content / VHost Discovery (ffuf JSON)
-ffuf -u http://10.10.10.5:8080/FUZZ -H "Host: api.corp.local" -w /usr/share/seclists/Discovery/Web-Content/common.txt -of json -o web/ffuf_api.json
+ffuf -u http://10.10.10.5:8080/FUZZ -H "Host: api.corp.local" -w /usr/share/seclists/Discovery/Web-Content/common.txt -of json -o recon/ffuf_api.json
 
 # 3. Vulnerability Scanning (Nuclei JSONL — ενημερώνει τη βάση live γραμμή-γραμμή!)
-nuclei -u http://api.corp.local:8080 -jsonl -o findings/nuclei_api.jsonl
+nuclei -u http://api.corp.local:8080 -jsonl -o recon/nuclei_api.jsonl
 
 # 4. SMB / Active Directory / WinRM Enumeration (NetExec log)
-nxc smb 10.10.10.0/24 -u jdoe -p 'Summer2026!@#' --shares --log scans/nxc_smb.log
+nxc smb 10.10.10.0/24 -u jdoe -p 'Summer2026!@#' --shares --log recon/nxc_smb.log
 ```
 *Αν δεν θέλεις να τρέχεις τον daemon στο παρασκήνιο, μπορείς ανά πάσα στιγμή να κάνεις μαζική εισαγωγή χειροκίνητα:*
 ```bash

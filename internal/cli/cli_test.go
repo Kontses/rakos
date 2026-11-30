@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/Kontses/SecMind/internal/cli"
+	"github.com/Kontses/SecMind/internal/ingest"
 	"github.com/Kontses/SecMind/internal/store"
 )
 
@@ -28,9 +30,9 @@ func TestEndToEndPentestCLIWorkflow(t *testing.T) {
 	dbPath := filepath.Join(wsDir, "engagement.db")
 	fixturesDir := filepath.Join("..", "..", "testdata", "fixtures")
 
-	// 1. Αρχικοποίηση workspace.
+	// 1. Αρχικοποίηση workspace (Kali ~/Targets layout: recon/, exploits/, loot/, evidence/).
 	initOut := runCLI(t, dbPath, "init", wsDir)
-	if !strings.Contains(initOut, "scans/") {
+	if !strings.Contains(initOut, "recon/") || !strings.Contains(initOut, "exploits/") {
 		t.Fatalf("μη αναμενόμενη έξοδος init: %s", initOut)
 	}
 
@@ -107,5 +109,47 @@ func TestEndToEndPentestCLIWorkflow(t *testing.T) {
 	traceJSON := runCLI(t, dbPath, "trace", "10.10.10.5", "--max-nodes", "6", "--json")
 	if strings.Contains(traceJSON, "Summer2026!@#") || !strings.Contains(traceJSON, "[REDACTED:") {
 		t.Fatalf("το trace JSON πρέπει εξ ορισμού να κάνει redact το secret: %s", traceJSON)
+	}
+}
+
+func TestKaliTargetsWalkUpAndTargetEnvFallback(t *testing.T) {
+	// 1. Fast-ignore για nmap -oA (.nmap/.gnmap) και Flameshot screenshots (.png).
+	for _, ignored := range []string{"recon/init.nmap", "recon/init.gnmap", "evidence/proof.png", "notes.md"} {
+		if !ingest.ShouldIgnorePath(ignored) {
+			t.Fatalf("το %s έπρεπε να αγνοείται ακαριαία από το ShouldIgnorePath", ignored)
+		}
+	}
+
+	tmpRoot := t.TempDir()
+	targetsDir := filepath.Join(tmpRoot, "Targets")
+	boxDir := filepath.Join(targetsDir, "10.129.41.106")
+	dbPath := filepath.Join(boxDir, "engagement.db")
+
+	_ = runCLI(t, dbPath, "init", boxDir, "--agy")
+
+	// 2. Έλεγχος Git-style Walk-Up όταν ο αναλυτής βρίσκεται μέσα στον υποφάκελο exploits/!
+	exploitsSubdir := filepath.Join(boxDir, "exploits")
+	discoveredFromSub := cli.DiscoverDBPath(exploitsSubdir)
+	if filepath.Clean(discoveredFromSub) != filepath.Clean(dbPath) {
+		t.Fatalf("το Walk-Up discovery απέτυχε: βρέθηκε %q αντί %q", discoveredFromSub, dbPath)
+	}
+
+	// 3. Έλεγχος ~/Targets/$TARGET fallback όταν ο αναλυτής βρίσκεται σε άσχετο φάκελο!
+	t.Setenv("SECMIND_TARGETS_DIR", targetsDir)
+	t.Setenv("TARGET", "10.129.41.106")
+
+	unrelatedDir := filepath.Join(tmpRoot, "Scripts")
+	_ = os.MkdirAll(unrelatedDir, 0o755)
+	discoveredViaTarget := cli.DiscoverDBPath(unrelatedDir)
+	if filepath.Clean(discoveredViaTarget) != filepath.Clean(dbPath) {
+		t.Fatalf("το $TARGET discovery απέτυχε: βρέθηκε %q αντί %q", discoveredViaTarget, dbPath)
+	}
+
+	// 4. Έλεγχος ότι οι εντολές CLI χρησιμοποιούν αυτόματα το $TARGET χωρίς --target / --host!
+	runCLI(t, dbPath, "add", "local-port", "--port", "3306", "--service", "mysql")
+	runCLI(t, dbPath, "note", "--title", "MySQL running locally on $TARGET", "--severity", "medium")
+	traceOut := runCLI(t, dbPath, "trace")
+	if !strings.Contains(traceOut, "10.129.41.106") || !strings.Contains(traceOut, "3306") {
+		t.Fatalf("το αυτόματο $TARGET fallback σε add local-port / note / trace απέτυχε:\n%s", traceOut)
 	}
 }

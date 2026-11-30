@@ -16,7 +16,7 @@ import (
 const (
 	defaultProtocolVersion = "2024-11-05"
 	serverName             = "secmind"
-	serverVersion          = "0.5.0"
+	serverVersion          = "0.5.1"
 )
 
 type framingMode int

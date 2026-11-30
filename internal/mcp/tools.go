@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/Kontses/SecMind/internal/canon"
@@ -21,7 +22,49 @@ func (s *Server) resolveDBPath(args map[string]any) string {
 			return strings.TrimSpace(v)
 		}
 	}
-	return s.cfg.DefaultDBPath
+	if s.cfg.DefaultDBPath != "" && s.cfg.DefaultDBPath != "engagement.db" {
+		return s.cfg.DefaultDBPath
+	}
+	return discoverMCPDBPath()
+}
+
+func discoverMCPDBPath() string {
+	if envDB := strings.TrimSpace(os.Getenv("SECMIND_DB")); envDB != "" {
+		return envDB
+	}
+	homeDir, _ := os.UserHomeDir()
+	cleanHome := ""
+	if homeDir != "" {
+		cleanHome = filepath.Clean(homeDir)
+	}
+	if cwd, err := os.Getwd(); err == nil && cwd != "" {
+		cur := filepath.Clean(cwd)
+		for {
+			cand := filepath.Join(cur, "engagement.db")
+			if st, sErr := os.Stat(cand); sErr == nil && !st.IsDir() {
+				return cand
+			}
+			if cleanHome != "" && strings.EqualFold(cur, cleanHome) {
+				break
+			}
+			parent := filepath.Dir(cur)
+			if parent == cur {
+				break
+			}
+			cur = parent
+		}
+	}
+	if targetEnv := strings.TrimSpace(os.Getenv("TARGET")); targetEnv != "" && cleanHome != "" {
+		targetsRoot := strings.TrimSpace(os.Getenv("SECMIND_TARGETS_DIR"))
+		if targetsRoot == "" {
+			targetsRoot = filepath.Join(cleanHome, "Targets")
+		}
+		cand := filepath.Join(targetsRoot, targetEnv, "engagement.db")
+		if st, sErr := os.Stat(cand); sErr == nil && !st.IsDir() {
+			return cand
+		}
+	}
+	return "engagement.db"
 }
 
 func (s *Server) openDB(args map[string]any) (*store.Store, *engine.Engine, error) {

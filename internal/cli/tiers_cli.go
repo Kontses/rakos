@@ -138,8 +138,9 @@ func (a *App) cmdAddAccess(ctx context.Context, dbPath string, args []string) er
 	if err := fs.Parse(reorderFlagsFirst(args)); err != nil {
 		return err
 	}
-	if strings.TrimSpace(*hostRef) == "" {
-		return errors.New("χρήση: secmind add access --host <ip> --level <USER_SHELL|LOCAL_ADMIN|SYSTEM_ROOT> [--via ssh] [--user jdoe]")
+	effHost := TargetOrEnv(*hostRef)
+	if effHost == "" {
+		return errors.New("χρήση: secmind add access [--host <ip_ή_$TARGET>] --level <USER_SHELL|LOCAL_ADMIN|SYSTEM_ROOT> [--via ssh] [--user jdoe]")
 	}
 
 	parsedScope := *scope
@@ -156,7 +157,7 @@ func (a *App) cmdAddAccess(ctx context.Context, dbPath string, args []string) er
 	defer st.Close()
 
 	if err := eng.AddAccess(ctx, engine.AccessSpec{
-		HostRef:  *hostRef,
+		HostRef:  effHost,
 		Level:    *level,
 		Via:      *via,
 		Scope:    parsedScope,
@@ -165,7 +166,7 @@ func (a *App) cmdAddAccess(ctx context.Context, dbPath string, args []string) er
 	}); err != nil {
 		return err
 	}
-	fmt.Fprintf(a.Out, "Καταχωρήθηκε πρόσβαση %s στον host %s\n", strings.ToUpper(*level), *hostRef)
+	fmt.Fprintf(a.Out, "Καταχωρήθηκε πρόσβαση %s στον host %s\n", strings.ToUpper(*level), effHost)
 	return nil
 }
 
@@ -181,8 +182,9 @@ func (a *App) cmdAddPivot(ctx context.Context, dbPath string, args []string) err
 	if err := fs.Parse(reorderFlagsFirst(args)); err != nil {
 		return err
 	}
-	if strings.TrimSpace(*subnet) == "" || strings.TrimSpace(*via) == "" {
-		return errors.New("χρήση: secmind add pivot --subnet <172.16.10.0/24> --via <10.10.10.5> [--tool ligolo-ng] [--interface ligolo0] [--proxy socks5://127.0.0.1:1080]")
+	effVia := TargetOrEnv(*via)
+	if strings.TrimSpace(*subnet) == "" || effVia == "" {
+		return errors.New("χρήση: secmind add pivot --subnet <172.16.10.0/24> [--via <ip_ή_$TARGET>] [--tool ligolo-ng] [--interface ligolo0] [--proxy socks5://127.0.0.1:1080]")
 	}
 
 	st, eng, err := openEngine(dbPath)
@@ -193,7 +195,7 @@ func (a *App) cmdAddPivot(ctx context.Context, dbPath string, args []string) err
 
 	subID, err := eng.AddPivotRoute(ctx, engine.PivotSpec{
 		SubnetCIDR: *subnet,
-		ViaHostRef: *via,
+		ViaHostRef: effVia,
 		Tool:       *tool,
 		Interface:  *iface,
 		ProxyURL:   *proxy,
@@ -202,7 +204,7 @@ func (a *App) cmdAddPivot(ctx context.Context, dbPath string, args []string) err
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(a.Out, "Καταχωρήθηκε διαδρομή Pivot %s (%s --[REACHABLE_VIA]--> %s)\n", subID, *subnet, *via)
+	fmt.Fprintf(a.Out, "Καταχωρήθηκε διαδρομή Pivot %s (%s --[REACHABLE_VIA]--> %s)\n", subID, *subnet, effVia)
 	return nil
 }
 
@@ -218,8 +220,9 @@ func (a *App) cmdAddLocalPort(ctx context.Context, dbPath string, args []string)
 	if err := fs.Parse(reorderFlagsFirst(args)); err != nil {
 		return err
 	}
-	if strings.TrimSpace(*hostRef) == "" || *port <= 0 {
-		return errors.New("χρήση: secmind add local-port --host <ip> --port <port> [--service mysql] [--bind 127.0.0.1]")
+	effHost := TargetOrEnv(*hostRef)
+	if effHost == "" || *port <= 0 {
+		return errors.New("χρήση: secmind add local-port [--host <ip_ή_$TARGET>] --port <port> [--service mysql] [--bind 127.0.0.1]")
 	}
 
 	st, eng, err := openEngine(dbPath)
@@ -229,7 +232,7 @@ func (a *App) cmdAddLocalPort(ctx context.Context, dbPath string, args []string)
 	defer st.Close()
 
 	svcID, err := eng.AddLocalPort(ctx, engine.LocalPortSpec{
-		HostRef:     *hostRef,
+		HostRef:     effHost,
 		Port:        *port,
 		Proto:       *proto,
 		ServiceName: *svcName,
@@ -239,7 +242,7 @@ func (a *App) cmdAddLocalPort(ctx context.Context, dbPath string, args []string)
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(a.Out, "Καταχωρήθηκε LOCAL_ONLY υπηρεσία %s (%s:%d/%s στον %s)\n", svcID, *bind, *port, *proto, *hostRef)
+	fmt.Fprintf(a.Out, "Καταχωρήθηκε LOCAL_ONLY υπηρεσία %s (%s:%d/%s στον %s)\n", svcID, *bind, *port, *proto, effHost)
 	return nil
 }
 
@@ -319,8 +322,9 @@ func (a *App) cmdAttach(ctx context.Context, dbPath string, args []string) error
 	if err := fs.Parse(reorderFlagsFirst(args)); err != nil {
 		return err
 	}
-	if fs.NArg() == 0 || strings.TrimSpace(*target) == "" {
-		return errors.New("χρήση: secmind attach <αρχείο> --target <ip_ή_id> [--kind linpeas|winpeas|config|keepass|flag]")
+	effTarget := TargetOrEnv(*target)
+	if fs.NArg() == 0 || effTarget == "" {
+		return errors.New("χρήση: secmind attach <αρχείο> [--target <ip_ή_$TARGET>] [--kind linpeas|winpeas|config|keepass|flag]")
 	}
 	filePath := fs.Arg(0)
 
@@ -332,14 +336,14 @@ func (a *App) cmdAttach(ctx context.Context, dbPath string, args []string) error
 
 	artID, evID, err := eng.AttachArtifact(ctx, engine.AttachSpec{
 		FilePath:  filePath,
-		TargetRef: *target,
+		TargetRef: effTarget,
 		Kind:      *kind,
 		Notes:     *note,
 	})
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(a.Out, "Συνδέθηκε το ARTIFACT %s (%s -> %s) [evidence: %s]\n", artID, filePath, *target, evID)
+	fmt.Fprintf(a.Out, "Συνδέθηκε το ARTIFACT %s (%s -> %s) [evidence: %s]\n", artID, filePath, effTarget, evID)
 	return nil
 }
 

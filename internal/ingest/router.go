@@ -60,7 +60,8 @@ func NewRouter(eng *engine.Engine) *Router {
 	return &Router{eng: eng}
 }
 
-// ShouldIgnorePath φιλτράρει προσωρινά αρχεία, βάσεις SQLite και κρυφούς φακέλους (.git).
+// ShouldIgnorePath φιλτράρει προσωρινά αρχεία, βάσεις SQLite, ASCII εξόδους του nmap -oA (.nmap/.gnmap),
+// εικόνες screenshots (π.χ. Flameshot στο evidence/) και κρυφούς φακέλους (.git).
 func ShouldIgnorePath(path string) bool {
 	base := filepath.Base(path)
 	if base == "" || strings.HasPrefix(base, ".") {
@@ -70,6 +71,9 @@ func ShouldIgnorePath(path string) bool {
 	for _, suffix := range []string{
 		".db", ".db-wal", ".db-shm", ".db-journal",
 		".tmp", ".part", ".swp", ".bak", "~", ".exe",
+		".nmap", ".gnmap",
+		".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".svg", ".ico", ".pdf",
+		".md",
 	} {
 		if strings.HasSuffix(lower, suffix) {
 			return true
