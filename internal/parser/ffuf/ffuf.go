@@ -49,17 +49,17 @@ type endpointAccumulator struct {
 	samplesByStatus map[string][]string
 }
 
-// Parse μετατρέπει έξοδο ffuf JSON (-of json) σε κανονικοποιημένα GraphMutations.
-// Συμπτύσσει παραμετρικά paths (/api/users/{int}) κρατώντας έως 5 δείγματα ανά HTTP status code.
+// Parse converts ffuf JSON (-of json) output into normalized GraphMutations.
+// It collapses parameterized paths (/api/users/{int}) while retaining up to 5 samples per HTTP status code.
 func Parse(raw []byte, _ model.SourceMeta) ([]model.GraphMutation, error) {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 {
-		return nil, errors.New("κενό αρχείο ffuf JSON")
+		return nil, errors.New("empty ffuf JSON file")
 	}
 
 	var report ffufReport
 	if err := json.Unmarshal(trimmed, &report); err != nil {
-		return nil, fmt.Errorf("αποτυχία ffuf JSON unmarshal: %w", err)
+		return nil, fmt.Errorf("ffuf JSON unmarshal failed: %w", err)
 	}
 
 	method := strings.ToUpper(strings.TrimSpace(report.Config.Method))
@@ -96,7 +96,7 @@ func Parse(raw []byte, _ model.SourceMeta) ([]model.GraphMutation, error) {
 		}
 		urlHost, port := splitHostAndDefaultPort(parsedURL.Host, scheme)
 
-		// Εντοπισμός πραγματικού VHost (από result.Host ή Host header, π.χ. VHost fuzzing πάνω σε IP).
+		// Identify effective VHost (from result.Host or Host header, e.g. VHost fuzzing against an IP).
 		candidateVHost := strings.TrimSpace(r.Host)
 		if candidateVHost == "" {
 			candidateVHost = headerHost
@@ -149,7 +149,7 @@ func Parse(raw []byte, _ model.SourceMeta) ([]model.GraphMutation, error) {
 				})
 			}
 
-			// Αν βρέθηκε VHost πάνω στην IP, συνδέουμε VHOST --[RESOLVES_TO]--> HOST & SERVICE --[SERVES_VHOST]--> VHOST!
+			// If a VHost was discovered on the IP, link VHOST --[RESOLVES_TO]--> HOST and SERVICE --[SERVES_VHOST]--> VHOST.
 			if candidateVHost != "" && !canon.IsIPAddress(candidateVHost) {
 				effectiveHostLabel = candidateVHost
 				vhKey := canon.VHostKey(candidateVHost)
@@ -187,7 +187,7 @@ func Parse(raw []byte, _ model.SourceMeta) ([]model.GraphMutation, error) {
 			}
 			ownerKey = svcKey
 		} else {
-			// Το URL στοχεύει απευθείας FQDN χωρίς γνωστή IP στο JSON του ffuf.
+			// URL targets an FQDN directly without a known IP in the ffuf JSON.
 			fqdn := canon.NormalizeFQDN(urlHost)
 			if candidateVHost != "" && !canon.IsIPAddress(candidateVHost) {
 				fqdn = candidateVHost

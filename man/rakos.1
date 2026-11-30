@@ -1,4 +1,4 @@
-.TH RAKOS 1 "November 2026" "Rakos v0.6.0" "User Commands"
+.TH RAKOS 1 "November 2026" "Rakos v0.7.0" "User Commands"
 .SH NAME
 rakos \- local-first graph state and context engine for penetration testing
 .SH SYNOPSIS
@@ -22,8 +22,17 @@ Fast one-line commands (\fBrakos add\fR) for identities, secrets, shell access l
 Attach raw files such as LinPEAS, WinPEAS, configs, or flags with SHA-256 provenance (\fBrakos attach\fR) and promote confirmed vectors into verified findings (\fBrakos promote\fR).
 .SH COMMANDS
 .TP
-.B init [\fIdir\fR] [\-\-agy]
-Initialize engagement workspace (\fBrecon/\fR, \fBexploits/\fR, \fBloot/\fR, \fBevidence/\fR), \fBengagement.db\fR, and optional Antigravity AI skill.
+.B init [\fIdir\fR] [\-\-agy] [\-\-no\-notes]
+Initialize engagement workspace (\fBrecon/\fR, \fBexploits/\fR, \fBloot/\fR, \fBevidence/\fR), structured \fBnotes.md\fR template, \fBengagement.db\fR, and optional Antigravity AI skill.
+.TP
+.B shell [zsh|bash|powershell]
+Emit shell integration functions (\fBmktarget\fR, \fBsettarget\fR, \fBlstargets\fR, \fBcltarget\fR) and tab-completions. Automatically installed into \fB~/.zshrc\fR and \fB~/.bashrc\fR by \fBscripts/install.sh\fR.
+.TP
+.B target <mk|set|list|dirs> [\fIquery\fR]
+Path-aware target workspace creation, recursive lookup across any nested subdirectories under \fB~/Targets\fR, and target listing.
+.TP
+.B update [\-\-check] [\-\-release]
+Self-update Rakos to the latest version from GitHub (either building from \fBmain\fR or verifying SHA-256 prebuilt release binaries).
 .TP
 .B ingest \fIfile_or_dir\fR
 Deterministically parse and ingest a structured scan file or directory recursively.

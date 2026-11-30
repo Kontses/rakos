@@ -11,7 +11,7 @@ import (
 	"github.com/Kontses/rakos/internal/model"
 )
 
-// ContextNode είναι η συμπιεσμένη αναπαράσταση κόμβου για κατανάλωση από MCP / CLI.
+// ContextNode is the compact node representation for MCP / CLI consumption.
 type ContextNode struct {
 	ID           string         `json:"id"`
 	Type         model.NodeType `json:"type"`
@@ -22,7 +22,7 @@ type ContextNode struct {
 	Properties   map[string]any `json:"properties,omitempty"`
 }
 
-// ContextEdge είναι η αναπαράσταση ακμής μέσα σε ένα υπογράφημα.
+// ContextEdge is the edge representation within a subgraph.
 type ContextEdge struct {
 	ID         string             `json:"id"`
 	SourceID   string             `json:"source_id"`
@@ -32,7 +32,7 @@ type ContextEdge struct {
 	Confidence int                `json:"confidence"`
 }
 
-// SubgraphResponse επιστρέφει cycle-safe υπογράφημα με token budgeting και lossy summary.
+// SubgraphResponse returns a cycle-safe subgraph with token budgeting and a lossy summary.
 type SubgraphResponse struct {
 	RootID         string         `json:"root_id"`
 	Nodes          []ContextNode  `json:"nodes"`
@@ -40,8 +40,8 @@ type SubgraphResponse struct {
 	OmittedSummary map[string]int `json:"omitted_summary,omitempty"`
 }
 
-// TraceSubgraph εκτελεί Bounded BFS στη SQLite (WITH RECURSIVE + visited_path για αποφυγή κύκλων),
-// βαθμολογεί τους κόμβους ντετερμινιστικά, επιβάλλει maxNodes cap και εφαρμόζει Secret Redaction.
+// TraceSubgraph executes a bounded BFS in SQLite (WITH RECURSIVE + visited_path to prevent cycles),
+// deterministically scores nodes, enforces the maxNodes cap, and applies Secret Redaction.
 func (e *Engine) TraceSubgraph(
 	ctx context.Context,
 	rootCanonicalKey string,
@@ -61,7 +61,7 @@ func (e *Engine) TraceSubgraph(
 
 	tx, err := e.store.DB().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
-		// Σε in-memory βάσεις αν αποτύχει το read-only opts, πέφτουμε σε κανονικό BeginTx.
+		// For in-memory databases where read-only TxOptions may fail, fall back to standard BeginTx.
 		tx, err = e.store.DB().BeginTx(ctx, nil)
 		if err != nil {
 			return SubgraphResponse{}, err
@@ -75,8 +75,8 @@ func (e *Engine) TraceSubgraph(
 	}
 
 	// Cycle-safe WITH RECURSIVE (Invariant 4):
-	// Παρακολουθεί τόσο κατευθυνόμενες όσο και αντίστροφες ακμές μέχρι maxHops,
-	// εμποδίζοντας κύκλους μέσω του instr(visited_path, ',' || next_id || ',') = 0.
+	// Traverses both outgoing and incoming edges up to maxHops,
+	// preventing cycles via instr(visited_path, ',' || next_id || ',') = 0.
 	rows, err := tx.QueryContext(ctx, `
 		WITH RECURSIVE walk(node_id, depth, visited_path) AS (
 			SELECT ?, 0, ',' || ? || ','
@@ -100,7 +100,7 @@ func (e *Engine) TraceSubgraph(
 		GROUP BY n.id
 	`, rootID, rootID, maxHops)
 	if err != nil {
-		return SubgraphResponse{}, fmt.Errorf("εκτέλεση cycle-safe recursive query: %w", err)
+		return SubgraphResponse{}, fmt.Errorf("execute cycle-safe recursive query: %w", err)
 	}
 
 	var candidates []ContextNode
@@ -126,7 +126,7 @@ func (e *Engine) TraceSubgraph(
 	}
 	rows.Close()
 
-	// Φόρτωση ακμών μεταξύ των υποψήφιων κόμβων για υπολογισμό βάρους (scoring) και επιστροφή.
+	// Load edges between candidate nodes for scoring and subgraph assembly.
 	idSet := make(map[string]bool, len(candidates))
 	for _, c := range candidates {
 		idSet[c.ID] = true
@@ -163,12 +163,12 @@ func (e *Engine) TraceSubgraph(
 	}
 	edgeRows.Close()
 
-	// Υπολογισμός ντετερμινιστικού score για κάθε κόμβο (Invariant 5).
+	// Compute deterministic score for each node (Invariant 5).
 	for i := range candidates {
 		candidates[i].Score = scoreContextNode(candidates[i], rootID, highestEdgeStatusByNode[candidates[i].ID])
 	}
 
-	// Ταξινόμηση: πρώτα υψηλότερο Score, μετά μικρότερο HopDepth, μετά CanonicalKey για 100% ντετερμινισμό.
+	// Sort: highest Score first, then lowest HopDepth, then CanonicalKey for 100% determinism.
 	sort.Slice(candidates, func(i, j int) bool {
 		if candidates[i].Score != candidates[j].Score {
 			return candidates[i].Score > candidates[j].Score
@@ -250,7 +250,7 @@ func scoreContextNode(n ContextNode, rootID string, bestEdgeStatus model.EdgeSta
 		}
 		return 40
 	}
-	// HOST, VHOST, SERVICE, ARTIFACT παίρνουν μεσαίο-υψηλό βάρος.
+	// HOST, VHOST, SERVICE, and ARTIFACT receive medium-high weight.
 	return 60
 }
 

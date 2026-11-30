@@ -1,7 +1,7 @@
 package store
 
-// SchemaSQL περιέχει τους 5 βασικούς πίνακες γραφήματος (Ontology v2), τα ευρετήρια (indexes)
-// και τα 5 αναγνώσιμα SQLite Views για άμεση επιθεώρηση της βάσης από τον χρήστη.
+// SchemaSQL defines the 5 core graph tables (Ontology v2), indexes,
+// and 5 human-readable SQLite views for direct database inspection.
 const SchemaSQL = `
 CREATE TABLE IF NOT EXISTS nodes (
     id TEXT PRIMARY KEY,
@@ -63,7 +63,7 @@ CREATE TABLE IF NOT EXISTS edge_evidence (
 );
 
 -- ============================================================================
--- Προβολές Χρήστη (Human-Readable SQLite Views — Ontology v2)
+-- Human-Readable SQLite Views (Ontology v2)
 -- ============================================================================
 
 DROP VIEW IF EXISTS v_hosts;
@@ -91,7 +91,7 @@ WHERE h.type = 'HOST';
 
 DROP VIEW IF EXISTS v_credentials;
 CREATE VIEW v_credentials AS
--- 1. Ontology v2: Κόμβοι SECRET συνδεδεμένοι (ή ασύνδετοι) με IDENTITY
+-- 1. Ontology v2: SECRET nodes linked (or unlinked) to an IDENTITY
 SELECT
     s.id AS cred_id,
     COALESCE(json_extract(idn.properties_json, '$.scope'), json_extract(s.properties_json, '$.scope'), 'local') AS scope,
@@ -132,7 +132,7 @@ WHERE s.type = 'SECRET'
 
 UNION ALL
 
--- 2. Ταυτότητες (IDENTITY) που βρέθηκαν χωρίς ακόμα κάποιο SECRET (π.χ. Kerbrute / RID cycling)
+-- 2. Identities (IDENTITY) discovered without an associated SECRET yet (e.g. Kerbrute / RID cycling)
 SELECT
     idn.id AS cred_id,
     COALESCE(json_extract(idn.properties_json, '$.scope'), 'local') AS scope,
@@ -152,7 +152,7 @@ WHERE idn.type = 'IDENTITY'
 
 UNION ALL
 
--- 3. Συμβατότητα με legacy κόμβους CREDENTIAL (v0.1–v0.4)
+-- 3. Backward compatibility with legacy CREDENTIAL nodes (v0.1-v0.4)
 SELECT
     c.id AS cred_id,
     COALESCE(json_extract(c.properties_json, '$.scope'), 'local') AS scope,

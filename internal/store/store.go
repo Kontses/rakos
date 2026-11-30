@@ -12,13 +12,13 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-// Store διαχειρίζεται τη σύνδεση με τη SQLite βάση του engagement.
+// Store manages the SQLite database connection for an engagement.
 type Store struct {
 	db   *sql.DB
 	path string
 }
 
-// StoredNode αναπαριστά έναν αποθηκευμένο κόμβο από τον πίνακα nodes.
+// StoredNode represents a persisted node from the nodes table.
 type StoredNode struct {
 	ID           string
 	Type         model.NodeType
@@ -29,7 +29,7 @@ type StoredNode struct {
 	LastSeen     string
 }
 
-// StoredEdge αναπαριστά μια αποθηκευμένη ακμή από τον πίνακα edges.
+// StoredEdge represents a persisted edge from the edges table.
 type StoredEdge struct {
 	ID           string
 	SourceID     string
@@ -43,7 +43,7 @@ type StoredEdge struct {
 	LastSeen     string
 }
 
-// GraphStats συγκεντρώνει βασικά στατιστικά του γραφήματος.
+// GraphStats aggregates high-level graph metrics.
 type GraphStats struct {
 	NodesByType   map[string]int
 	EdgesByStatus map[string]int
@@ -52,7 +52,7 @@ type GraphStats struct {
 	TotalEvidence int
 }
 
-// HostSummary αντιστοιχεί σε εγγραφή της προβολής v_hosts.
+// HostSummary maps to a row from the v_hosts view.
 type HostSummary struct {
 	HostID       string
 	IPOrName     string
@@ -64,7 +64,7 @@ type HostSummary struct {
 	LastSeen     string
 }
 
-// CredentialRow αντιστοιχεί σε εγγραφή της προβολής v_credentials.
+// CredentialRow maps to a row from the v_credentials view.
 type CredentialRow struct {
 	CredID               string
 	Scope                string
@@ -78,7 +78,7 @@ type CredentialRow struct {
 	LastSeen             string
 }
 
-// FindingRow αντιστοιχεί σε εγγραφή της προβολής v_findings.
+// FindingRow maps to a row from the v_findings view.
 type FindingRow struct {
 	FindingID       string
 	EdgeID          string
@@ -94,7 +94,7 @@ type FindingRow struct {
 	LastSeen        string
 }
 
-// PivotRouteRow αντιστοιχεί σε εγγραφή της προβολής v_pivots.
+// PivotRouteRow maps to a row from the v_pivots view.
 type PivotRouteRow struct {
 	SubnetID      string `json:"subnet_id"`
 	CIDR          string `json:"cidr"`
@@ -106,7 +106,7 @@ type PivotRouteRow struct {
 	LastSeen      string `json:"last_seen"`
 }
 
-// PivotOpportunity περιγράφει host όπου υπάρχει credential αλλά δεν έχουμε ακόμα shell (access_level = NONE).
+// PivotOpportunity describes a host where a valid credential exists while shell access has not yet been obtained (access_level = NONE).
 type PivotOpportunity struct {
 	HostID      string
 	HostLabel   string
@@ -117,7 +117,7 @@ type PivotOpportunity struct {
 	OpenService string
 }
 
-// CoverageGapRow αντιστοιχεί σε εγγραφή της προβολής v_coverage_gaps.
+// CoverageGapRow maps to a row from the v_coverage_gaps view.
 type CoverageGapRow struct {
 	NodeID       string
 	NodeType     string
@@ -127,7 +127,7 @@ type CoverageGapRow struct {
 	LastSeen     string
 }
 
-// EvidenceRow αναπαριστά μια εγγραφή πειστηρίου (provenance) από τον πίνακα evidence.
+// EvidenceRow represents a provenance record from the evidence table.
 type EvidenceRow struct {
 	ID          string `json:"id"`
 	SourceTool  string `json:"source_tool"`
@@ -138,17 +138,17 @@ type EvidenceRow struct {
 	Notes       string `json:"notes,omitempty"`
 }
 
-// Open ανοίγει (ή δημιουργεί) τη SQLite βάση με WAL mode, busy_timeout και foreign keys,
-// και εφαρμόζει το σχήμα των 5 πινάκων και 4 Views.
+// Open opens (or creates) the SQLite database with WAL mode, busy_timeout, and foreign keys enabled,
+// and applies the schema of 5 tables and 5 views.
 func Open(dbPath string) (*Store, error) {
 	dsn := buildDSN(dbPath)
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
-		return nil, fmt.Errorf("άνοιγμα SQLite σύνδεσης: %w", err)
+		return nil, fmt.Errorf("opening SQLite connection: %w", err)
 	}
 
-	// Σειριοποίηση συνδέσεων εντός της ίδιας διεργασίας για αποφυγή SQLITE_BUSY,
-	// ενώ εξωτερικοί αναγνώστες (π.χ. DB Browser / MCP) διαβάζουν παράλληλα μέσω WAL.
+	// Serialize connections within the same process to prevent SQLITE_BUSY,
+	// while external readers (e.g. DB Browser / MCP) can read concurrently via WAL.
 	db.SetMaxOpenConns(1)
 
 	pragmas := []string{
@@ -161,13 +161,13 @@ func Open(dbPath string) (*Store, error) {
 	for _, p := range pragmas {
 		if _, err := db.Exec(p); err != nil {
 			_ = db.Close()
-			return nil, fmt.Errorf("εκτέλεση %s: %w", p, err)
+			return nil, fmt.Errorf("executing %s: %w", p, err)
 		}
 	}
 
 	if _, err := db.Exec(SchemaSQL); err != nil {
 		_ = db.Close()
-		return nil, fmt.Errorf("εφαρμογή SQLite schema: %w", err)
+		return nil, fmt.Errorf("applying SQLite schema: %w", err)
 	}
 
 	return &Store{db: db, path: dbPath}, nil
@@ -193,12 +193,12 @@ func buildDSN(dbPath string) string {
 	return dbPath + "?" + params.Encode()
 }
 
-// DB επιστρέφει τον υποκείμενο *sql.DB για ατομικά transactions στον Graph Engine.
+// DB returns the underlying *sql.DB handle for atomic transactions in the Graph Engine.
 func (s *Store) DB() *sql.DB {
 	return s.db
 }
 
-// Close κλείνει με ασφάλεια τη σύνδεση στη SQLite.
+// Close safely closes the SQLite connection.
 func (s *Store) Close() error {
 	if s == nil || s.db == nil {
 		return nil
@@ -206,7 +206,7 @@ func (s *Store) Close() error {
 	return s.db.Close()
 }
 
-// Stats επιστρέφει συγκεντρωτικά μετρικά του γραφήματος.
+// Stats returns aggregate metrics for the graph.
 func (s *Store) Stats(ctx context.Context) (GraphStats, error) {
 	stats := GraphStats{
 		NodesByType:   make(map[string]int),
@@ -256,7 +256,7 @@ func (s *Store) Stats(ctx context.Context) (GraphStats, error) {
 	return stats, nil
 }
 
-// GetNodeByCanonicalKey ανακτά έναν κόμβο βάσει του canonical_key του.
+// GetNodeByCanonicalKey retrieves a node by its canonical_key.
 func (s *Store) GetNodeByCanonicalKey(ctx context.Context, key string) (*StoredNode, error) {
 	var n StoredNode
 	var rawProps string
@@ -274,7 +274,7 @@ func (s *Store) GetNodeByCanonicalKey(ctx context.Context, key string) (*StoredN
 	return &n, nil
 }
 
-// ListNodesByType επιστρέφει όλους τους κόμβους συγκεκριμένου τύπου.
+// ListNodesByType returns all nodes of a given type.
 func (s *Store) ListNodesByType(ctx context.Context, nodeType model.NodeType) ([]StoredNode, error) {
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT id, type, canonical_key, label, properties_json, first_seen, last_seen
@@ -300,7 +300,7 @@ func (s *Store) ListNodesByType(ctx context.Context, nodeType model.NodeType) ([
 	return result, rows.Err()
 }
 
-// ListEdges επιστρέφει όλες τις ακμές του γραφήματος.
+// ListEdges returns all edges in the graph.
 func (s *Store) ListEdges(ctx context.Context) ([]StoredEdge, error) {
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT id, source_id, target_id, relation_type, status, status_rank, confidence, properties_json, first_seen, last_seen
@@ -327,7 +327,7 @@ func (s *Store) ListEdges(ctx context.Context) ([]StoredEdge, error) {
 	return result, rows.Err()
 }
 
-// ListHostSummaries διαβάζει την προβολή v_hosts.
+// ListHostSummaries queries the v_hosts view.
 func (s *Store) ListHostSummaries(ctx context.Context) ([]HostSummary, error) {
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT host_id, ip_or_name, os, access_level, vhosts, open_services, first_seen, last_seen
@@ -349,7 +349,7 @@ func (s *Store) ListHostSummaries(ctx context.Context) ([]HostSummary, error) {
 	return out, rows.Err()
 }
 
-// ListCredentials διαβάζει την προβολή v_credentials (με τα πλήρη μυστικά για τον αναλυτή).
+// ListCredentials queries the v_credentials view (including full secrets for the analyst).
 func (s *Store) ListCredentials(ctx context.Context) ([]CredentialRow, error) {
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT cred_id, scope, username, secret_type, secret_value, authenticated_targets, failed_targets, leaked_from, first_seen, last_seen
@@ -371,7 +371,7 @@ func (s *Store) ListCredentials(ctx context.Context) ([]CredentialRow, error) {
 	return out, rows.Err()
 }
 
-// ListFindings διαβάζει την προβολή v_findings.
+// ListFindings queries the v_findings view.
 func (s *Store) ListFindings(ctx context.Context) ([]FindingRow, error) {
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT finding_id, edge_id, category, title, severity, detector_id, status, target_type, target_label, matched_at, evidence_sources, last_seen
@@ -393,7 +393,7 @@ func (s *Store) ListFindings(ctx context.Context) ([]FindingRow, error) {
 	return out, rows.Err()
 }
 
-// ListPivots διαβάζει την προβολή v_pivots (εσωτερικά subnets & διαδρομές Ligolo/Chisel/SOCKS).
+// ListPivots queries the v_pivots view (internal subnets and Ligolo/Chisel/SOCKS routes).
 func (s *Store) ListPivots(ctx context.Context) ([]PivotRouteRow, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT subnet_id, cidr, via_host, pivot_tool, tunnel_iface, proxy_url, hosts_in_subnet, last_seen
@@ -415,8 +415,8 @@ func (s *Store) ListPivots(ctx context.Context) ([]PivotRouteRow, error) {
 	return out, rows.Err()
 }
 
-// ListPivotOpportunities εντοπίζει hosts όπου έχουμε valid/discovered SECRET ή CREDENTIAL
-// αλλά δεν έχουμε αποκτήσει ακόμα πρόσβαση/shell (access_level = 'NONE').
+// ListPivotOpportunities identifies hosts where a valid/discovered SECRET or CREDENTIAL exists
+// while shell/host access has not yet been achieved (access_level = 'NONE').
 func (s *Store) ListPivotOpportunities(ctx context.Context) ([]PivotOpportunity, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT DISTINCT
@@ -460,7 +460,7 @@ func (s *Store) ListPivotOpportunities(ctx context.Context) ([]PivotOpportunity,
 	return out, rows.Err()
 }
 
-// ListCoverageGaps διαβάζει την προβολή v_coverage_gaps.
+// ListCoverageGaps queries the v_coverage_gaps view.
 func (s *Store) ListCoverageGaps(ctx context.Context) ([]CoverageGapRow, error) {
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT node_id, node_type, label, canonical_key, first_seen, last_seen
@@ -482,15 +482,15 @@ func (s *Store) ListCoverageGaps(ctx context.Context) ([]CoverageGapRow, error) 
 	return out, rows.Err()
 }
 
-// GetEvidenceByIDOrRef ανακτά πειστήρια είτε απευθείας με evidence_id (ev_...),
-// είτε με edge_id (ed_...), είτε με node_id (π.χ. find_..., svc_...).
+// GetEvidenceByIDOrRef retrieves evidence records directly by evidence_id (ev_...),
+// by edge_id (ed_...), or by node_id (e.g. find_..., svc_...).
 func (s *Store) GetEvidenceByIDOrRef(ctx context.Context, refID string) ([]EvidenceRow, error) {
 	trimmed := strings.TrimSpace(refID)
 	if trimmed == "" {
 		return nil, nil
 	}
 
-	// 1. Άμεση αναζήτηση στον πίνακα evidence.
+	// 1. Direct lookup in the evidence table.
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT id, source_tool, raw_file_path, sha256_hash, last_offset, ingested_at, notes
 		FROM evidence WHERE id = ?
@@ -503,7 +503,7 @@ func (s *Store) GetEvidenceByIDOrRef(ctx context.Context, refID string) ([]Evide
 		return direct, err
 	}
 
-	// 2. Αναζήτηση μέσω edge_id ή node_id (source/target ακμών).
+	// 2. Lookup via edge_id or node_id (edge source/target).
 	rows2, err := s.db.QueryContext(ctx, `
 		SELECT DISTINCT ev.id, ev.source_tool, ev.raw_file_path, ev.sha256_hash, ev.last_offset, ev.ingested_at, ev.notes
 		FROM evidence ev
@@ -518,7 +518,7 @@ func (s *Store) GetEvidenceByIDOrRef(ctx context.Context, refID string) ([]Evide
 	return scanEvidenceRows(rows2)
 }
 
-// ListAllEvidence επιστρέφει όλες τις εγγραφές πειστηρίων ταξινομημένες χρονολογικά για το Παράρτημα Αναφοράς.
+// ListAllEvidence returns all evidence records ordered chronologically for the Report Appendix.
 func (s *Store) ListAllEvidence(ctx context.Context) ([]EvidenceRow, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT id, source_tool, raw_file_path, sha256_hash, last_offset, ingested_at, notes
@@ -530,7 +530,7 @@ func (s *Store) ListAllEvidence(ctx context.Context) ([]EvidenceRow, error) {
 	return scanEvidenceRows(rows)
 }
 
-// GetNodeByID ανακτά αποθηκευμένο κόμβο βάσει του πρωτεύοντος ID του.
+// GetNodeByID retrieves a stored node by its primary ID.
 func (s *Store) GetNodeByID(ctx context.Context, id string) (*StoredNode, error) {
 	var n StoredNode
 	var rawProps, nodeType string

@@ -1,28 +1,28 @@
 #!/usr/bin/env bash
-# Αυτόματο script εγκατάστασης του Rakos για Kali Linux / Debian / Ubuntu / Linux
+# Automated Rakos installer for Kali Linux / Debian / Ubuntu / Linux
 set -euo pipefail
 
-echo "[*] Έλεγχος προαπαιτουμένων (Go toolchain)..."
+echo "[*] Checking prerequisites (Go toolchain)..."
 if ! command -v go >/dev/null 2>&1; then
     if command -v apt-get >/dev/null 2>&1; then
-        echo "[*] Η Go δεν βρέθηκε. Αυτόματη εγκατάσταση μέσω apt-get..."
+        echo "[*] Go not found. Installing automatically via apt-get..."
         sudo apt-get update
         sudo apt-get install -y golang-go
     else
-        echo "[!] Σφάλμα: Η Go δεν είναι εγκατεστημένη. Εγκατέστησε Go (https://go.dev/dl/) και ξανατρέξε το script."
+        echo "[!] Error: Go is not installed. Install Go (https://go.dev/dl/) and re-run this script."
         exit 1
     fi
 fi
 
-# Η επιλογή GOTOOLCHAIN=auto κατεβάζει αυτόματα τη σωστή έκδοση της Go αν το πακέτο του OS είναι παλαιότερο,
-# και το CGO_ENABLED=0 χτίζει 100% static binary χωρίς ανάγκη για gcc ή libsqlite3-dev!
+# GOTOOLCHAIN=auto automatically fetches the required Go version if the OS package is older,
+# and CGO_ENABLED=0 builds a 100% static binary without requiring gcc or libsqlite3-dev.
 export GOTOOLCHAIN=auto
 export CGO_ENABLED=0
 
-echo "[*] Αυτόματη λήψη εξαρτήσεων Go (go.mod / go.sum)..."
+echo "[*] Downloading Go module dependencies (go.mod / go.sum)..."
 go mod download
 
-echo "[*] Μεταγλώττιση αυτόνομου εκτελέσιμου (rakos)..."
+echo "[*] Building standalone static binary (rakos)..."
 mkdir -p dist
 go build -trimpath -ldflags="-s -w" -o dist/rakos ./cmd/rakos
 
@@ -31,7 +31,7 @@ if [ -w "$INSTALL_DIR" ]; then
     cp dist/rakos "$INSTALL_DIR/rakos"
     chmod +x "$INSTALL_DIR/rakos"
 elif command -v sudo >/dev/null 2>&1; then
-    echo "[*] Τοποθέτηση του rakos στο /usr/local/bin/rakos..."
+    echo "[*] Installing rakos to /usr/local/bin/rakos..."
     sudo cp dist/rakos "$INSTALL_DIR/rakos"
     sudo chmod +x "$INSTALL_DIR/rakos"
 else
@@ -39,10 +39,10 @@ else
     mkdir -p "$INSTALL_DIR"
     cp dist/rakos "$INSTALL_DIR/rakos"
     chmod +x "$INSTALL_DIR/rakos"
-    echo "[!] Προστέθηκε στο $INSTALL_DIR/rakos (βεβαιώσου ότι το $INSTALL_DIR είναι στο PATH σου)."
+    echo "[!] Installed to $INSTALL_DIR/rakos (make sure $INSTALL_DIR is in your PATH)."
 fi
 
-echo "[+] Η εγκατάσταση ολοκληρώθηκε επιτυχώς!"
+echo "[+] Binary installation completed!"
 if [ -f "man/rakos.1" ] && command -v gzip >/dev/null 2>&1; then
     MAN_DIR="/usr/local/share/man/man1"
     if [ -w "/usr/local/share/man" ]; then
@@ -55,10 +55,10 @@ if [ -f "man/rakos.1" ] && command -v gzip >/dev/null 2>&1; then
             sudo mandb -q || true
         fi
     fi
-    echo "[+] Εγκαταστάθηκε και η σελίδα εγχειριδίου: man rakos"
+    echo "[+] Installed manual page: man rakos"
 fi
 
-# Εγκατάσταση transparent PNG εικονιδίων & Kali Menu launcher (.desktop) αν υπάρχει γραφικό περιβάλλον Linux
+# Install transparent PNG icons & Kali Menu launcher (.desktop) on Linux desktop environments
 if [ -f "integrations/kali/rakos-256.png" ] && [ -f "integrations/kali/rakos.desktop" ] && [ -d "/usr/share/applications" ]; then
     if command -v sudo >/dev/null 2>&1; then
         sudo mkdir -p /usr/share/icons/hicolor/256x256/apps /usr/share/icons/hicolor/48x48/apps /usr/share/pixmaps
@@ -70,8 +70,39 @@ if [ -f "integrations/kali/rakos-256.png" ] && [ -f "integrations/kali/rakos.des
         if command -v gtk-update-icon-cache >/dev/null 2>&1; then
             sudo gtk-update-icon-cache -f -t /usr/share/icons/hicolor >/dev/null 2>&1 || true
         fi
-        echo "[+] Προστέθηκε το εικονίδιο και η συντόμευση Rakos στο μενού εφαρμογών του Kali!"
+        echo "[+] Installed Rakos icon and desktop launcher into the Kali Applications Menu!"
     fi
 fi
 
+# Idempotently wire Rakos Shell Integration (mktarget, settarget, lstargets) into ~/.zshrc & ~/.bashrc
+REAL_HOME="$HOME"
+REAL_USER="${USER:-}"
+if [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != "root" ] && command -v getent >/dev/null 2>&1; then
+    SUDO_HOME="$(getent passwd "$SUDO_USER" | cut -d: -f6 || true)"
+    if [ -n "$SUDO_HOME" ] && [ -d "$SUDO_HOME" ]; then
+        REAL_HOME="$SUDO_HOME"
+        REAL_USER="$SUDO_USER"
+    fi
+fi
+
+configure_shell_rc() {
+    local rc_file="$1"
+    local shell_type="$2"
+    if [ -f "$rc_file" ]; then
+        if ! grep -q "rakos shell" "$rc_file" 2>/dev/null; then
+            printf '\n# Rakos Shell Integration (mktarget, settarget, lstargets)\ncommand -v rakos >/dev/null 2>&1 && eval "$(rakos shell %s)"\n' "$shell_type" >> "$rc_file"
+            if [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != "root" ] && [ -n "$REAL_USER" ]; then
+                chown "$REAL_USER:$REAL_USER" "$rc_file" 2>/dev/null || true
+            fi
+            echo "[+] Enabled mktarget / settarget / lstargets in $rc_file!"
+        else
+            echo "[=] Rakos Shell Integration is already present in $rc_file."
+        fi
+    fi
+}
+
+configure_shell_rc "$REAL_HOME/.zshrc" "zsh"
+configure_shell_rc "$REAL_HOME/.bashrc" "bash"
+
 "$INSTALL_DIR/rakos" version
+echo "[*] Open a new terminal (or run: source ~/.zshrc) to start using mktarget & settarget!"

@@ -24,19 +24,19 @@ var embeddedStatic embed.FS
 
 var safeFilenameRegex = regexp.MustCompile(`[^a-zA-Z0-9._-]+`)
 
-// Config παραμετροποιεί τον προαιρετικό τοπικό Web UI Server του Rakos.
+// Config configures the optional local Web UI Server for Rakos.
 type Config struct {
-	Addr              string // π.χ. "127.0.0.1:8484" (strictly localhost εξ ορισμού)
+	Addr              string // e.g., "127.0.0.1:8484" (strictly localhost by default)
 	DBPath            string
 	IncludeRawSecrets bool
 }
 
-// Server εκθέτει το οπτικό Query-First Graph UI πάνω από τη βάση engagement.db.
+// Server exposes the visual Query-First Graph UI backed by engagement.db.
 type Server struct {
 	cfg Config
 }
 
-// NewServer δημιουργεί νέο UI Server χωρίς να ξεκινά ακρόαση δικτύου μέχρι να κληθεί ρητά.
+// NewServer creates a new UI Server without binding to the network until explicitly started.
 func NewServer(cfg Config) *Server {
 	if strings.TrimSpace(cfg.Addr) == "" {
 		cfg.Addr = "127.0.0.1:8484"
@@ -47,7 +47,7 @@ func NewServer(cfg Config) *Server {
 	return &Server{cfg: cfg}
 }
 
-// Handler επιστρέφει τον http.Handler (χρήσιμο και για fast unit testing με httptest).
+// Handler returns the http.Handler (also useful for fast unit testing with httptest).
 func (s *Server) Handler() (http.Handler, error) {
 	subFS, err := fs.Sub(embeddedStatic, "static")
 	if err != nil {
@@ -68,7 +68,7 @@ func (s *Server) Handler() (http.Handler, error) {
 	return mux, nil
 }
 
-// ListenAndServe εκκινεί τον τοπικό HTTP server και τερματίζει καθαρά μόλις ακυρωθεί το context (Ctrl+C).
+// ListenAndServe starts the local HTTP server and shuts down cleanly when ctx is canceled (Ctrl+C).
 func (s *Server) ListenAndServe(ctx context.Context) error {
 	handler, err := s.Handler()
 	if err != nil {
@@ -77,7 +77,7 @@ func (s *Server) ListenAndServe(ctx context.Context) error {
 
 	ln, err := net.Listen("tcp", s.cfg.Addr)
 	if err != nil {
-		return fmt.Errorf("αδυναμία δέσμευσης θύρας UI (%s): %w", s.cfg.Addr, err)
+		return fmt.Errorf("failed to bind UI port (%s): %w", s.cfg.Addr, err)
 	}
 
 	httpSrv := &http.Server{
@@ -221,7 +221,7 @@ func (s *Server) handleHostFocus(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleNodeDetail(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimSpace(r.URL.Query().Get("id"))
 	if id == "" {
-		writeErr(w, http.StatusBadRequest, errors.New("απαιτείται η παράμετρος id"))
+		writeErr(w, http.StatusBadRequest, errors.New("id parameter is required"))
 		return
 	}
 
@@ -242,7 +242,7 @@ func (s *Server) handleNodeDetail(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleSaveEvidence(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
-		writeErr(w, http.StatusMethodNotAllowed, errors.New("επιτρέπεται μόνο POST"))
+		writeErr(w, http.StatusMethodNotAllowed, errors.New("only POST is allowed"))
 		return
 	}
 
@@ -252,18 +252,18 @@ func (s *Server) handleSaveEvidence(w http.ResponseWriter, r *http.Request) {
 		DataURL  string `json:"data_url"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeErr(w, http.StatusBadRequest, fmt.Errorf("μη έγκυρο JSON body: %w", err))
+		writeErr(w, http.StatusBadRequest, fmt.Errorf("invalid JSON body: %w", err))
 		return
 	}
 
 	const prefix = "data:image/png;base64,"
 	if !strings.HasPrefix(req.DataURL, prefix) {
-		writeErr(w, http.StatusBadRequest, errors.New("αναμενόταν data:image/png;base64"))
+		writeErr(w, http.StatusBadRequest, errors.New("expected data:image/png;base64"))
 		return
 	}
 	pngBytes, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(req.DataURL, prefix))
 	if err != nil || len(pngBytes) == 0 {
-		writeErr(w, http.StatusBadRequest, errors.New("αποτυχία αποκωδικοποίησης PNG base64"))
+		writeErr(w, http.StatusBadRequest, errors.New("failed to decode base64 PNG"))
 		return
 	}
 

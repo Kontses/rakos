@@ -2,7 +2,7 @@ package model
 
 import "time"
 
-// NodeType ορίζει τους επιτρεπτούς τύπους κόμβων στο γράφημα του Rakos (Ontology v2).
+// NodeType defines the valid node types in the Rakos graph (Ontology v2).
 type NodeType string
 
 const (
@@ -13,12 +13,12 @@ const (
 	NodeEndpoint   NodeType = "ENDPOINT"
 	NodeIdentity   NodeType = "IDENTITY"
 	NodeSecret     NodeType = "SECRET"
-	NodeCredential NodeType = "CREDENTIAL" // Διατηρείται για συμβατότητα (v0.1–v0.4)
+	NodeCredential NodeType = "CREDENTIAL" // Retained for backward compatibility (v0.1-v0.4)
 	NodeFinding    NodeType = "FINDING"
 	NodeArtifact   NodeType = "ARTIFACT"
 )
 
-// FindingCategory κατηγοριοποιεί τα ευρήματα χωρίς διάσπαση του κόμβου FINDING.
+// FindingCategory classifies findings without splitting the FINDING node type.
 type FindingCategory string
 
 const (
@@ -28,7 +28,7 @@ const (
 	CategoryMisconfig FindingCategory = "MISCONFIG"
 )
 
-// RelationType ορίζει τους τύπους ακμών (σχέσεων) ανάμεσα στους κόμβους.
+// RelationType defines the directed edge (relationship) types between nodes.
 type RelationType string
 
 const (
@@ -49,7 +49,7 @@ const (
 	RelDerivedFrom       RelationType = "DERIVED_FROM"        // FINDING -> ARTIFACT (Tier 3 promotion)
 )
 
-// EdgeStatus αναπαριστά την κατάσταση επαλήθευσης μιας ακμής ή ευρήματος (State Precedence Lattice).
+// EdgeStatus represents the verification state of an edge or finding (State Precedence Lattice).
 type EdgeStatus string
 
 const (
@@ -60,8 +60,8 @@ const (
 	StatusOutOfScope    EdgeStatus = "OUT_OF_SCOPE"
 )
 
-// StatusRank επιστρέφει την αριθμητική βαθμίδα προτεραιότητας (State Precedence Lattice).
-// Βαθμίδα 1 < Βαθμίδα 2 < Βαθμίδα 3.
+// StatusRank returns the numeric precedence tier (State Precedence Lattice).
+// Rank 1 < Rank 2 < Rank 3.
 func StatusRank(status EdgeStatus) int {
 	switch status {
 	case StatusDiscovered:
@@ -75,14 +75,14 @@ func StatusRank(status EdgeStatus) int {
 	}
 }
 
-// IsValidStatus ελέγχει αν η τιμή κατάστασης ανήκει στις επιτρεπτές τιμές του Lattice.
+// IsValidStatus reports whether the status value belongs to the valid Lattice states.
 func IsValidStatus(status EdgeStatus) bool {
 	return StatusRank(status) > 0
 }
 
-// ResolveStateTransition εφαρμόζει τον κανόνα μη-υποβάθμισης:
-// Αυτοματοποιημένοι parsers (isManual=false) δεν επιτρέπεται ποτέ να αλλοιώσουν
-// κατάσταση ίσης ή ανώτερης βαθμίδας (π.χ. VERIFIED ή FALSE_POSITIVE).
+// ResolveStateTransition enforces the non-downgrade rule:
+// Automated parsers (isManual=false) may never overwrite a state of equal
+// or higher rank (e.g. VERIFIED or FALSE_POSITIVE).
 func ResolveStateTransition(current EdgeStatus, incoming EdgeStatus, isManual bool) EdgeStatus {
 	if !IsValidStatus(incoming) {
 		if IsValidStatus(current) {
@@ -102,7 +102,7 @@ func ResolveStateTransition(current EdgeStatus, incoming EdgeStatus, isManual bo
 	return current
 }
 
-// AliasType κατηγοριοποιεί τα αναγνωριστικά/ψευδώνυμα ενός κόμβου HOST ή SECRET.
+// AliasType classifies the identifiers/aliases associated with a HOST or SECRET node.
 type AliasType string
 
 const (
@@ -110,12 +110,12 @@ const (
 	AliasMAC        AliasType = "mac"
 	AliasSSHHostKey AliasType = "ssh_hostkey"
 	AliasSMBGUID    AliasType = "smb_guid"
-	AliasSecretHash AliasType = "secret_hash" // Επιτρέπει O(1) εύρεση SECRET από hashcat.potfile!
+	AliasSecretHash AliasType = "secret_hash" // Enables O(1) SECRET lookup from hashcat.potfile
 	AliasCustom     AliasType = "custom"
 )
 
-// IsStrongIdentityAlias επιστρέφει true μόνο για κλειδιά ταυτότητας μηχανήματος
-// που δικαιολογούν αυτόματο Union-Find merge δύο κόμβων HOST.
+// IsStrongIdentityAlias returns true only for machine identity keys
+// strong enough to justify an automatic Union-Find merge of two HOST nodes.
 func IsStrongIdentityAlias(t AliasType) bool {
 	switch t {
 	case AliasMAC, AliasSSHHostKey, AliasSMBGUID:
@@ -125,13 +125,13 @@ func IsStrongIdentityAlias(t AliasType) bool {
 	}
 }
 
-// AliasInput περιγράφει ένα ψευδώνυμο ή ισχυρό αναγνωριστικό που αποδίδεται σε κόμβο.
+// AliasInput describes an alias or strong identifier attributed to a node.
 type AliasInput struct {
 	Type  AliasType
 	Value string
 }
 
-// SourceMeta περιέχει μεταδεδομένα προέλευσης για το τρέχον ingestion batch.
+// SourceMeta holds provenance metadata for the current ingestion batch.
 type SourceMeta struct {
 	ToolName   string
 	FilePath   string
@@ -140,7 +140,7 @@ type SourceMeta struct {
 	Notes      string
 }
 
-// NodeInput είναι η ενδιάμεση αναπαράσταση (IR) ενός κόμβου που παράγει ένας parser.
+// NodeInput is the intermediate representation (IR) of a node emitted by a parser.
 type NodeInput struct {
 	Type         NodeType
 	CanonicalKey string
@@ -149,8 +149,8 @@ type NodeInput struct {
 	Aliases      []AliasInput
 }
 
-// EdgeInput είναι η ενδιάμεση αναπαράσταση (IR) μιας ακμής που παράγει ένας parser.
-// Αναφέρεται στους κόμβους αποκλειστικά μέσω των CanonicalKey τους (μηδέν εξάρτηση από DB IDs).
+// EdgeInput is the intermediate representation (IR) of an edge emitted by a parser.
+// It references nodes exclusively by their CanonicalKey (zero dependency on DB IDs).
 type EdgeInput struct {
 	SourceKey  string
 	TargetKey  string
@@ -160,7 +160,7 @@ type EdgeInput struct {
 	Properties map[string]any
 }
 
-// GraphMutation αποτελεί το καθαρό αποτέλεσμα ενός parser πριν την εγγραφή στη SQLite.
+// GraphMutation represents the pure output of a parser prior to SQLite persistence.
 type GraphMutation struct {
 	Nodes []NodeInput
 	Edges []EdgeInput

@@ -20,10 +20,10 @@ import (
 
 const maxSamplesPerStatus = 5
 
-// ParserFunc είναι η υπογραφή κάθε καθαρού (pure) parser του Rakos.
+// ParserFunc is the signature of every pure Rakos parser.
 type ParserFunc func(raw []byte, meta model.SourceMeta) ([]model.GraphMutation, error)
 
-// IngestResult συνοψίζει το αποτέλεσμα μιας εισαγωγής στο γράφημα.
+// IngestResult summarizes the outcome of a graph ingestion operation.
 type IngestResult struct {
 	EvidenceID       string
 	SkippedDuplicate bool
@@ -32,18 +32,18 @@ type IngestResult struct {
 	BytesProcessed   int
 }
 
-// Engine αποτελεί τον κεντρικό πυρήνα εγγραφής, κανονικοποίησης και συγχώνευσης του γραφήματος.
+// Engine is the central core for graph persistence, normalization, and entity resolution.
 type Engine struct {
 	store *store.Store
 }
 
-// New δημιουργεί νέο Graph Engine πάνω από ένα ανοιχτό SQLite Store.
+// New creates a new Graph Engine backed by an open SQLite Store.
 func New(st *store.Store) *Engine {
 	return &Engine{store: st}
 }
 
-// IngestSnapshot εισάγει ατομικά ένα ολοκληρωμένο αρχείο εξόδου (π.χ. nmap XML, ffuf JSON).
-// Αν το SHA-256 hash έχει ήδη επεξεργαστεί για το ίδιο εργαλείο, τερματίζει σε O(1).
+// IngestSnapshot atomically ingests a complete scan output file (e.g., Nmap XML, ffuf JSON).
+// If the SHA-256 hash has already been processed for the same tool, it short-circuits in O(1).
 func (e *Engine) IngestSnapshot(ctx context.Context, raw []byte, meta model.SourceMeta, parseFn ParserFunc) (IngestResult, error) {
 	sum := sha256.Sum256(raw)
 	hashHex := hex.EncodeToString(sum[:])
@@ -61,13 +61,13 @@ func (e *Engine) IngestSnapshot(ctx context.Context, raw []byte, meta model.Sour
 			}, nil
 		}
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return IngestResult{}, fmt.Errorf("έλεγχος idempotency evidence: %w", err)
+			return IngestResult{}, fmt.Errorf("check evidence idempotency: %w", err)
 		}
 	}
 
 	mutations, err := parseFn(raw, meta)
 	if err != nil {
-		return IngestResult{}, fmt.Errorf("σφάλμα parser (%s): %w", meta.ToolName, err)
+		return IngestResult{}, fmt.Errorf("parser error (%s): %w", meta.ToolName, err)
 	}
 
 	evID := canon.DeterministicID("ev", meta.ToolName+":"+hashHex)
@@ -79,8 +79,8 @@ func (e *Engine) IngestSnapshot(ctx context.Context, raw []byte, meta model.Sour
 	return res, nil
 }
 
-// IngestStreamingJSONL εισάγει αυξητικά αρχεία γραμμών (.jsonl, π.χ. nuclei)
-// διαβάζοντας μόνο από το τελευταίο αποθηκευμένο byte offset (last_offset).
+// IngestStreamingJSONL incrementally ingests line-delimited files (.jsonl, e.g., Nuclei)
+// by reading only from the last persisted byte offset (last_offset).
 func (e *Engine) IngestStreamingJSONL(ctx context.Context, raw []byte, meta model.SourceMeta, parseFn ParserFunc) (IngestResult, error) {
 	if meta.FilePath == "" {
 		return e.IngestSnapshot(ctx, raw, meta, parseFn)
@@ -97,10 +97,10 @@ func (e *Engine) IngestStreamingJSONL(ctx context.Context, raw []byte, meta mode
 		meta.FilePath, meta.ToolName,
 	).Scan(&evID, &prevHash, &lastOffset)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return IngestResult{}, fmt.Errorf("ανάγνωση streaming offset: %w", err)
+		return IngestResult{}, fmt.Errorf("read streaming offset: %w", err)
 	}
 
-	// Αν το αρχείο αντικαταστάθηκε με μικρότερο (νέο scan στο ίδιο path), ξεκινάμε από το 0.
+	// If the file was replaced with a smaller one (new scan at the same path), restart from offset 0.
 	if int64(len(raw)) < lastOffset {
 		lastOffset = 0
 	}
@@ -113,8 +113,8 @@ func (e *Engine) IngestStreamingJSONL(ctx context.Context, raw []byte, meta mode
 	}
 
 	chunk := raw[lastOffset:]
-	// Επεξεργαζόμαστε μέχρι την τελευταία πλήρη γραμμή (\n) για αποφυγή μισογραμμένου JSON,
-	// εκτός αν το αρχείο τελειώνει σε '}' (ολοκληρωμένο αντικείμενο χωρίς τελικό newline).
+	// Process up to the last complete line (\n) to avoid half-written JSON,
+	// unless the file ends with '}' (complete JSON object without a trailing newline).
 	validLen := lastCompleteJSONLLength(chunk)
 	if validLen == 0 {
 		return IngestResult{
@@ -128,7 +128,7 @@ func (e *Engine) IngestStreamingJSONL(ctx context.Context, raw []byte, meta mode
 
 	mutations, err := parseFn(sliceToParse, meta)
 	if err != nil {
-		return IngestResult{}, fmt.Errorf("σφάλμα streaming parser (%s): %w", meta.ToolName, err)
+		return IngestResult{}, fmt.Errorf("streaming parser error (%s): %w", meta.ToolName, err)
 	}
 
 	if evID == "" {
@@ -161,7 +161,7 @@ func lastCompleteJSONLLength(chunk []byte) int {
 	return 0
 }
 
-// ApplyMutations εφαρμόζει μεταβολές γραφήματος απευθείας (π.χ. από χειροκίνητες εντολές CLI/MCP).
+// ApplyMutations applies graph mutations directly (e.g., from manual CLI/MCP commands).
 func (e *Engine) ApplyMutations(ctx context.Context, mutations []model.GraphMutation, meta model.SourceMeta) (IngestResult, error) {
 	ts := normalizeTimestamp(meta.ObservedAt)
 	evSeed := fmt.Sprintf("%s:%s:%s:%s", meta.ToolName, meta.FilePath, ts, meta.Notes)
@@ -181,13 +181,13 @@ func (e *Engine) commitMutations(
 
 	tx, err := e.store.DB().BeginTx(ctx, nil)
 	if err != nil {
-		return IngestResult{}, fmt.Errorf("έναρξη SQLite transaction: %w", err)
+		return IngestResult{}, fmt.Errorf("begin SQLite transaction: %w", err)
 	}
 	defer func() {
 		_ = tx.Rollback()
 	}()
 
-	// Εγγραφή ή ενημέρωση του Evidence record.
+	// Insert or update the Evidence record.
 	_, err = tx.ExecContext(ctx, `
 		INSERT INTO evidence (id, source_tool, raw_file_path, sha256_hash, last_offset, ingested_at, notes)
 		VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -198,13 +198,13 @@ func (e *Engine) commitMutations(
 			notes = CASE WHEN excluded.notes != '' THEN excluded.notes ELSE evidence.notes END
 	`, evID, defaultIfEmpty(meta.ToolName, "unknown"), meta.FilePath, sha256Hash, lastOffset, ts, meta.Notes)
 	if err != nil {
-		return IngestResult{}, fmt.Errorf("εγγραφή evidence: %w", err)
+		return IngestResult{}, fmt.Errorf("upsert evidence: %w", err)
 	}
 
 	nodesTouched := 0
 	edgesTouched := 0
 
-	// 1ο Πέρασμα: Upsert όλων των κόμβων & επίλυση strong aliases (Union-Find Host Merge).
+	// Pass 1: Upsert all nodes and resolve strong aliases (Union-Find Host Merge).
 	for _, mut := range mutations {
 		for _, n := range mut.Nodes {
 			if err := e.upsertNodeTx(ctx, tx, n, ts); err != nil {
@@ -214,12 +214,12 @@ func (e *Engine) commitMutations(
 		}
 	}
 
-	// Αυτόματη σύνδεση HOST κόμβων με υπάρχοντα SUBNET CIDRs (IN_SUBNET).
+	// Automatically link HOST nodes to existing SUBNET CIDRs (IN_SUBNET).
 	if err := autoLinkHostsToSubnetsTx(ctx, tx, ts, evID); err != nil {
 		return IngestResult{}, err
 	}
 
-	// 2ο Πέρασμα: Upsert όλων των ακμών με εφαρμογή του State Precedence Lattice & M:N provenance.
+	// Pass 2: Upsert all edges applying the State Precedence Lattice and M:N provenance.
 	for _, mut := range mutations {
 		for _, ed := range mut.Edges {
 			if err := e.upsertEdgeTx(ctx, tx, ed, evID, ts, meta.IsManual); err != nil {
@@ -242,12 +242,12 @@ func (e *Engine) commitMutations(
 
 func (e *Engine) upsertNodeTx(ctx context.Context, tx *sql.Tx, in model.NodeInput, ts string) error {
 	if in.CanonicalKey == "" {
-		return errors.New("κενό CanonicalKey σε NodeInput")
+		return errors.New("empty CanonicalKey in NodeInput")
 	}
 	label := defaultIfEmpty(in.Label, in.CanonicalKey)
 
-	// Για κόμβους HOST, ελέγχουμε αν κάποιο ισχυρό alias (MAC, SSH key, SMB GUID) ή IP
-	// δείχνει ήδη σε υπάρχοντα κόμβο HOST (Entity Resolution & Union-Find Merge).
+	// For HOST nodes, check whether a strong alias (MAC, SSH key, SMB GUID) or IP
+	// already points to an existing HOST node (Entity Resolution & Union-Find Merge).
 	var targetNodeID string
 	if in.Type == model.NodeHost {
 		var matchedStrongIDs []string
@@ -280,7 +280,7 @@ func (e *Engine) upsertNodeTx(ctx context.Context, tx *sql.Tx, in model.NodeInpu
 		}
 	}
 
-	// Για κόμβους SECRET, ελέγχουμε αν κάποιο secret_hash alias υπάρχει ήδη (π.χ. hashcat.potfile O(1) lookup).
+	// For SECRET nodes, check whether a secret_hash alias already exists (e.g., O(1) hashcat.potfile lookup).
 	if in.Type == model.NodeSecret && targetNodeID == "" {
 		for _, al := range in.Aliases {
 			if al.Type != model.AliasSecretHash || al.Value == "" {
@@ -298,7 +298,7 @@ func (e *Engine) upsertNodeTx(ctx context.Context, tx *sql.Tx, in model.NodeInpu
 		}
 	}
 
-	// Έλεγχος αν υπάρχει ήδη κόμβος με αυτό το canonical_key.
+	// Check whether a node with this canonical_key already exists.
 	var existingByKeyID string
 	var existingPropsRaw string
 	err := tx.QueryRowContext(ctx,
@@ -306,11 +306,11 @@ func (e *Engine) upsertNodeTx(ctx context.Context, tx *sql.Tx, in model.NodeInpu
 		in.CanonicalKey,
 	).Scan(&existingByKeyID, &existingPropsRaw)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return fmt.Errorf("αναζήτηση κόμβου %s: %w", in.CanonicalKey, err)
+		return fmt.Errorf("lookup node %s: %w", in.CanonicalKey, err)
 	}
 
-	// Αν βρέθηκε strong alias σε άλλον HOST ΚΑΙ υπήρχε ξεχωριστός κόμβος για αυτή την IP,
-	// τους συγχωνεύουμε αυτόματα στον παλαιότερο/κύριο κόμβο!
+	// If a strong alias matched another HOST AND a separate node existed for this IP,
+	// automatically merge them into the primary/older node.
 	if in.Type == model.NodeHost && targetNodeID != "" && existingByKeyID != "" && targetNodeID != existingByKeyID {
 		if err := mergeHostNodesTx(ctx, tx, targetNodeID, existingByKeyID); err != nil {
 			return err
@@ -325,7 +325,7 @@ func (e *Engine) upsertNodeTx(ctx context.Context, tx *sql.Tx, in model.NodeInpu
 
 	if nodeID != "" {
 		if err := tx.QueryRowContext(ctx, `SELECT properties_json FROM nodes WHERE id = ?`, nodeID).Scan(&existingPropsRaw); err != nil {
-			return fmt.Errorf("ανάκτηση ιδιοτήτων κόμβου %s: %w", nodeID, err)
+			return fmt.Errorf("fetch properties for node %s: %w", nodeID, err)
 		}
 		mergedPropsJSON, err := mergeNodeProperties(existingPropsRaw, in.Properties)
 		if err != nil {
@@ -337,7 +337,7 @@ func (e *Engine) upsertNodeTx(ctx context.Context, tx *sql.Tx, in model.NodeInpu
 			WHERE id = ?
 		`, mergedPropsJSON, ts, nodeID)
 		if err != nil {
-			return fmt.Errorf("ενημέρωση κόμβου %s: %w", nodeID, err)
+			return fmt.Errorf("update node %s: %w", nodeID, err)
 		}
 	} else {
 		nodeID = nodeIDPrefixForType(in.Type, in.CanonicalKey)
@@ -350,11 +350,11 @@ func (e *Engine) upsertNodeTx(ctx context.Context, tx *sql.Tx, in model.NodeInpu
 			VALUES (?, ?, ?, ?, ?, ?, ?)
 		`, nodeID, string(in.Type), in.CanonicalKey, label, propsJSON, ts, ts)
 		if err != nil {
-			return fmt.Errorf("εισαγωγή κόμβου %s: %w", in.CanonicalKey, err)
+			return fmt.Errorf("insert node %s: %w", in.CanonicalKey, err)
 		}
 	}
 
-	// Αποθήκευση όλων των Aliases.
+	// Persist all aliases.
 	for _, al := range in.Aliases {
 		val := normalizeAliasValue(al)
 		if val == "" {
@@ -366,7 +366,7 @@ func (e *Engine) upsertNodeTx(ctx context.Context, tx *sql.Tx, in model.NodeInpu
 			ON CONFLICT(alias_type, alias_value) DO UPDATE SET node_id = excluded.node_id
 		`, string(al.Type), val, nodeID)
 		if err != nil {
-			return fmt.Errorf("εισαγωγή alias (%s=%s): %w", al.Type, val, err)
+			return fmt.Errorf("upsert alias (%s=%s): %w", al.Type, val, err)
 		}
 	}
 
@@ -383,11 +383,11 @@ func (e *Engine) upsertEdgeTx(
 ) error {
 	srcID, err := resolveNodeIDTx(ctx, tx, ed.SourceKey)
 	if err != nil {
-		return fmt.Errorf("επίλυση source κόμβου (%s): %w", ed.SourceKey, err)
+		return fmt.Errorf("resolve source node (%s): %w", ed.SourceKey, err)
 	}
 	dstID, err := resolveNodeIDTx(ctx, tx, ed.TargetKey)
 	if err != nil {
-		return fmt.Errorf("επίλυση target κόμβου (%s): %w", ed.TargetKey, err)
+		return fmt.Errorf("resolve target node (%s): %w", ed.TargetKey, err)
 	}
 
 	incomingStatus := ed.Status
@@ -423,10 +423,10 @@ func (e *Engine) upsertEdgeTx(
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		`, edgeID, srcID, dstID, string(ed.Relation), string(incomingStatus), rank, incomingConf, propsJSON, ts, ts)
 		if err != nil {
-			return fmt.Errorf("εισαγωγή ακμής (%s -> %s): %w", ed.SourceKey, ed.TargetKey, err)
+			return fmt.Errorf("insert edge (%s -> %s): %w", ed.SourceKey, ed.TargetKey, err)
 		}
 	} else if err != nil {
-		return fmt.Errorf("αναζήτηση ακμής: %w", err)
+		return fmt.Errorf("lookup edge: %w", err)
 	} else {
 		nextStatus := model.ResolveStateTransition(model.EdgeStatus(curStatusStr), incomingStatus, isManual)
 		nextRank := model.StatusRank(nextStatus)
@@ -444,28 +444,28 @@ func (e *Engine) upsertEdgeTx(
 			WHERE id = ?
 		`, string(nextStatus), nextRank, nextConf, mergedProps, ts, edgeID)
 		if err != nil {
-			return fmt.Errorf("ενημέρωση ακμής %s: %w", edgeID, err)
+			return fmt.Errorf("update edge %s: %w", edgeID, err)
 		}
 	}
 
-	// Καταχώριση M:N provenance στον πίνακα edge_evidence.
+	// Record M:N provenance in the edge_evidence table.
 	_, err = tx.ExecContext(ctx, `
 		INSERT INTO edge_evidence (edge_id, evidence_id, observed_at)
 		VALUES (?, ?, ?)
 		ON CONFLICT(edge_id, evidence_id) DO UPDATE SET observed_at = excluded.observed_at
 	`, edgeID, evID, ts)
 	if err != nil {
-		return fmt.Errorf("εισαγωγή edge_evidence: %w", err)
+		return fmt.Errorf("upsert edge_evidence: %w", err)
 	}
 
 	return nil
 }
 
-// UpdateEdgeStatus επιτρέπει στον αναλυτή (manual action) να αλλάξει την κατάσταση μιας ακμής
-// (π.χ. σε VERIFIED, FALSE_POSITIVE ή OUT_OF_SCOPE) με πλήρη καταγραφή provenance.
+// UpdateEdgeStatus allows the analyst (manual action) to change an edge's status
+// (e.g., to VERIFIED, FALSE_POSITIVE, or OUT_OF_SCOPE) with full provenance tracking.
 func (e *Engine) UpdateEdgeStatus(ctx context.Context, edgeID string, newStatus model.EdgeStatus, note string) error {
 	if !model.IsValidStatus(newStatus) {
-		return fmt.Errorf("μη έγκυρη κατάσταση: %s", newStatus)
+		return fmt.Errorf("invalid edge status: %s", newStatus)
 	}
 	ts := normalizeTimestamp(time.Now().UTC())
 	evID := canon.DeterministicID("ev", fmt.Sprintf("manual:status:%s:%s:%s", edgeID, newStatus, ts))
@@ -492,7 +492,7 @@ func (e *Engine) UpdateEdgeStatus(ctx context.Context, edgeID string, newStatus 
 	}
 	aff, _ := res.RowsAffected()
 	if aff == 0 {
-		return fmt.Errorf("δεν βρέθηκε ακμή με ID %s", edgeID)
+		return fmt.Errorf("no edge found with ID %s", edgeID)
 	}
 
 	_, err = tx.ExecContext(ctx, `
@@ -507,7 +507,7 @@ func (e *Engine) UpdateEdgeStatus(ctx context.Context, edgeID string, newStatus 
 	return tx.Commit()
 }
 
-// MergeHosts συγχωνεύει ρητά δύο κόμβους HOST (Union-Find merge) μεταφέροντας ακμές & aliases στον κύριο κόμβο.
+// MergeHosts explicitly merges two HOST nodes (Union-Find merge), transferring edges and aliases to the primary node.
 func (e *Engine) MergeHosts(ctx context.Context, primaryCanonicalKey, secondaryCanonicalKey string) error {
 	tx, err := e.store.DB().BeginTx(ctx, nil)
 	if err != nil {
@@ -541,7 +541,7 @@ func resolveNodeIDTx(ctx context.Context, tx *sql.Tx, canonicalKey string) (stri
 	if !errors.Is(err, sql.ErrNoRows) {
 		return "", err
 	}
-	// Αν ο κόμβος ήταν HOST που συγχωνεύθηκε σε άλλον, ψάχνουμε την IP του στα aliases!
+	// If the node was a HOST merged into another node, look up its IP in aliases.
 	if strings.HasPrefix(canonicalKey, "host:") {
 		ipPart := strings.TrimPrefix(canonicalKey, "host:")
 		err = tx.QueryRowContext(ctx,
@@ -552,7 +552,7 @@ func resolveNodeIDTx(ctx context.Context, tx *sql.Tx, canonicalKey string) (stri
 			return id, nil
 		}
 	}
-	return "", fmt.Errorf("ο κόμβος %q δεν υπάρχει στη βάση", canonicalKey)
+	return "", fmt.Errorf("node %q does not exist in database", canonicalKey)
 }
 
 func autoLinkHostsToSubnetsTx(ctx context.Context, tx *sql.Tx, ts string, evID string) error {
@@ -629,7 +629,7 @@ func mergeHostNodesTx(ctx context.Context, tx *sql.Tx, primaryID, secondaryID st
 		return nil
 	}
 
-	// 1. Συγχώνευση properties_json.
+	// 1. Merge properties_json.
 	var primProps, secProps, secKey string
 	if err := tx.QueryRowContext(ctx, `SELECT properties_json FROM nodes WHERE id = ?`, primaryID).Scan(&primProps); err != nil {
 		return err
@@ -647,7 +647,7 @@ func mergeHostNodesTx(ctx context.Context, tx *sql.Tx, primaryID, secondaryID st
 		return err
 	}
 
-	// 2. Μεταφορά όλων των aliases (συμπεριλαμβανομένης της IP του secondary host).
+	// 2. Reassign all aliases (including the secondary host's IP).
 	if _, err := tx.ExecContext(ctx, `UPDATE aliases SET node_id = ? WHERE node_id = ?`, primaryID, secondaryID); err != nil {
 		return err
 	}
@@ -660,7 +660,7 @@ func mergeHostNodesTx(ctx context.Context, tx *sql.Tx, primaryID, secondaryID st
 		`, secIP, primaryID)
 	}
 
-	// 3. Μεταφορά εξερχόμενων και εισερχόμενων ακμών με αποφυγή διπλοτύπων UNIQUE(source_id, target_id, relation_type).
+	// 3. Rewire outgoing and incoming edges while avoiding UNIQUE(source_id, target_id, relation_type) duplicates.
 	if err := rewireEdgesTx(ctx, tx, primaryID, secondaryID, true); err != nil {
 		return err
 	}
@@ -668,7 +668,7 @@ func mergeHostNodesTx(ctx context.Context, tx *sql.Tx, primaryID, secondaryID st
 		return err
 	}
 
-	// 4. Διαγραφή του δευτερεύοντος κόμβου.
+	// 4. Delete the secondary node.
 	_, err = tx.ExecContext(ctx, `DELETE FROM nodes WHERE id = ?`, secondaryID)
 	return err
 }
@@ -683,12 +683,12 @@ func rewireEdgesTx(ctx context.Context, tx *sql.Tx, primaryID, secondaryID strin
 		return err
 	}
 	type edgeRow struct {
-		id       string
-		otherID  string
-		rel      string
-		status   string
-		rank     int
-		conf     int
+		id      string
+		otherID string
+		rel     string
+		status  string
+		rank    int
+		conf    int
 	}
 	var list []edgeRow
 	for rows.Next() {
@@ -713,7 +713,7 @@ func rewireEdgesTx(ctx context.Context, tx *sql.Tx, primaryID, secondaryID strin
 			src, dst, r.rel,
 		).Scan(&dupEdgeID, &dupStatus, &dupRank)
 		if err == nil && dupEdgeID != "" {
-			// Μεταφορά provenance στον υπάρχοντα κόμβο και διατήρηση της υψηλότερης βαθμίδας status.
+			// Transfer provenance to the existing edge and retain the highest status rank.
 			_, _ = tx.ExecContext(ctx, `
 				INSERT OR IGNORE INTO edge_evidence (edge_id, evidence_id, observed_at)
 				SELECT ?, evidence_id, observed_at FROM edge_evidence WHERE edge_id = ?
@@ -736,9 +736,9 @@ func rewireEdgesTx(ctx context.Context, tx *sql.Tx, primaryID, secondaryID strin
 	return nil
 }
 
-// mergeNodeProperties συγχωνεύει μη-καταστροφικά τις ιδιότητες κόμβου/ακμής:
-// - Προστατεύει το access_level ώστε να μην υποβαθμίζεται (NONE < USER < ADMIN).
-// - Συγχωνεύει bounded λίστες samples_by_status (έως 5 δείγματα URL ανά HTTP status code).
+// mergeNodeProperties non-destructively merges node/edge properties:
+// - Protects access_level from being downgraded (NONE < USER < ADMIN).
+// - Merges bounded samples_by_status lists (up to 5 sample URLs per HTTP status code).
 func mergeNodeProperties(existingJSON string, incoming map[string]any) (string, error) {
 	base := make(map[string]any)
 	if existingJSON != "" && existingJSON != "{}" {

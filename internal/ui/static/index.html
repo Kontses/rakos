@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="el">
+<html lang="en">
 
 <head>
   <meta charset="UTF-8" />
@@ -11,9 +11,9 @@
 </head>
 
 <body>
-  <!-- Επάνω Μπάρα Ελέγχου (Εμφανίζεται μόλις επιλεγεί ερώτημα/Lens) -->
+  <!-- Top Control Bar (Displayed once a query/Lens is selected) -->
   <header id="topbar" class="topbar hidden">
-    <div class="brand" id="btnHome" title="Επιστροφή στην αρχική οθόνη αναζήτησης">
+    <div class="brand" id="btnHome" title="Return to home search screen">
       <img src="/icon.png" class="brand-logo" alt="Rakos" />
       <span class="brand-name">Rakos</span>
       <span id="metaTargetBadge" class="target-pill hidden"></span>
@@ -21,28 +21,28 @@
 
     <div class="top-search-wrap">
       <input id="topSearchInput" type="text" class="search-input compact"
-        placeholder="Αναζήτηση Host, Identity, Secret, Subnet ή Finding..." autocomplete="off" />
+        placeholder="Search Host, Identity, Secret, Subnet, or Finding..." autocomplete="off" />
       <div id="topSearchDropdown" class="search-dropdown hidden"></div>
     </div>
 
     <nav class="lens-tabs">
-      <button class="lens-tab" data-lens="topology">Τοπολογία &amp; Pivots</button>
+      <button class="lens-tab" data-lens="topology">Topology &amp; Pivots</button>
       <button class="lens-tab" data-lens="blast-radius">Blast Radius</button>
       <button class="lens-tab" data-lens="attack-path">Attack Path</button>
       <button class="lens-tab" data-lens="host-focus">Host Focus</button>
     </nav>
 
     <div class="top-actions">
-      <button id="btnAutoLayout" class="icon-btn" title="Επαναφορά αυτόματης στοίχισης κόμβων">Auto-Layout</button>
-      <button id="btnFit" class="icon-btn" title="Κεντράρισμα Γραφήματος">Fit</button>
-      <button id="btnSaveEvidence" class="primary-btn" title="Αποθήκευση υψηλής ανάλυσης PNG στον φάκελο evidence/">
+      <button id="btnAutoLayout" class="icon-btn" title="Reset automatic node layout">Auto-Layout</button>
+      <button id="btnFit" class="icon-btn" title="Fit graph to viewport">Fit</button>
+      <button id="btnSaveEvidence" class="primary-btn" title="Save high-resolution PNG to evidence/ folder">
         Save PNG &rarr; evidence/
       </button>
-      <button id="btnThemeToggle" class="icon-btn" title="Εναλλαγή Φωτεινού / Σκοτεινού Θέματος">Theme</button>
+      <button id="btnThemeToggle" class="icon-btn" title="Toggle Light / Dark Theme">Theme</button>
     </div>
   </header>
 
-  <!-- Αρχικός Καθαρός Καμβάς (Query-First Empty Screen — Χωρίς θόρυβο!) -->
+  <!-- Query-First Landing View (Zero-clutter Empty Screen) -->
   <main id="landingView" class="landing-view">
     <div class="landing-top-right">
       <button id="btnThemeLanding" class="icon-btn">Theme</button>
@@ -54,39 +54,39 @@
           <img src="/icon.png" class="brand-logo large" alt="Rakos" />
           <h1>Rakos</h1>
         </div>
-        <p class="landing-sub" id="landingMetaText">Φόρτωση μεταδεδομένων βάσης...</p>
+        <p class="landing-sub" id="landingMetaText">Loading database metadata...</p>
       </div>
 
       <div class="hero-search-wrap">
         <input id="heroSearchInput" type="text" class="search-input hero"
-          placeholder="Ρώτα το γράφημα: γράψε IP (10.10...), χρήστη (jdoe), subnet ή εύρημα..." autocomplete="off" />
+          placeholder="Ask the graph: type an IP (10.10...), user (jdoe), subnet, or finding..." autocomplete="off" />
         <div id="heroSearchDropdown" class="search-dropdown hero-drop hidden"></div>
       </div>
 
       <div class="lenses-grid">
         <button class="lens-card" data-lens="topology">
-          <div class="lens-card-tag">ΟΨΗ 1 • TOPOLOGY</div>
-          <h3>Τοπολογία &amp; Pivoting</h3>
-          <p>Ποια εσωτερικά subnets κρύβονται πίσω από κάθε dual-homed host και μέσω ποιου tunnel (ligolo / socks5).</p>
+          <div class="lens-card-tag">LENS 1 • TOPOLOGY</div>
+          <h3>Topology &amp; Pivoting</h3>
+          <p>Discover which internal subnets sit behind each dual-homed host and through which tunnel (ligolo / socks5).</p>
         </button>
 
         <button class="lens-card" data-lens="blast-radius">
-          <div class="lens-card-tag">ΟΨΗ 2 • BLAST RADIUS</div>
-          <h3>Ακτίνα Πρόσβασης Credential</h3>
+          <div class="lens-card-tag">LENS 2 • BLAST RADIUS</div>
+          <h3>Credential Blast Radius</h3>
           <p><span class="dot-valid"></span> Valid &nbsp; <span class="dot-failed"></span> Failed &nbsp; <span
-              class="dot-untested"></span> Untested υπηρεσίες.</p>
+              class="dot-untested"></span> Untested services.</p>
         </button>
 
         <button class="lens-card" data-lens="attack-path">
-          <div class="lens-card-tag">ΟΨΗ 3 • KILL-CHAIN</div>
-          <h3>Αλυσίδα Επίθεσης (Attack Path)</h3>
-          <p>Η καθαρή διαδρομή από το αρχικό εύρημα ή διαρροή μέχρι το Shell / PrivEsc, έτοιμη για το Report.</p>
+          <div class="lens-card-tag">LENS 3 • KILL-CHAIN</div>
+          <h3>Attack Path</h3>
+          <p>Clean compromise chain from initial finding or leak to final Shell / PrivEsc, ready for reporting.</p>
         </button>
       </div>
     </div>
   </main>
 
-  <!-- Κύριος Καμβάς Γραφήματος + Δεξί Side-Panel Λεπτομερειών -->
+  <!-- Main Graph Canvas + Right Inspector Side-Panel -->
   <section id="workspaceView" class="workspace-view hidden">
     <div id="canvasContainer" class="canvas-container">
       <div class="graph-hud">
@@ -103,7 +103,7 @@
       </div>
 
       <div id="emptyGraphNotice" class="empty-graph-notice hidden">
-        Δεν βρέθηκαν κόμβοι για αυτή την όψη ακόμα. Εισήγαγε δεδομένα ή επίλεξε άλλον στόχο.
+        No nodes found for this lens yet. Ingest scan data or select a different target.
       </div>
 
       <svg id="graphSvg" class="graph-svg" xmlns="http://www.w3.org/2000/svg">
@@ -137,7 +137,7 @@
       </svg>
     </div>
 
-    <!-- Δεξί Side-Panel (Inspector Drawer για Ports, Banners, Endpoints, Findings & SHA-256 Evidence) -->
+    <!-- Right Side-Panel (Inspector Drawer for Ports, Banners, Endpoints, Findings & SHA-256 Evidence) -->
     <aside id="sidePanel" class="side-panel hidden">
       <div class="side-header">
         <div>
@@ -145,7 +145,7 @@
           <h2 id="inspLabel" class="insp-title">-</h2>
           <div id="inspKey" class="insp-key"></div>
         </div>
-        <button id="btnClosePanel" class="icon-btn" title="Κλείσιμο Panel">&times;</button>
+        <button id="btnClosePanel" class="icon-btn" title="Close Panel">&times;</button>
       </div>
 
       <div id="inspQuickActions" class="insp-actions"></div>

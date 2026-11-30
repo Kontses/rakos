@@ -13,24 +13,24 @@ import (
 )
 
 var (
-	// Αφαίρεση χρωματικών κωδικών ANSI (\x1b[...m) από logs τερματικού.
+	// Strip ANSI color escape sequences (\x1b[...m) from terminal logs.
 	ansiRegex = regexp.MustCompile(`\x1b\[[0-9;]*[a-zA-Z]`)
 
-	// Αναγνώριση γραμμής NetExec / CrackMapExec (με ή χωρίς προηγούμενο timestamp από --log).
+	// Match a NetExec / CrackMapExec line (with or without a leading timestamp from --log).
 	lineRegex = regexp.MustCompile(`(?i)(?:^|\s)(SMB|WINRM|LDAP|LDAPS|MSSQL|SSH|RDP|FTP|WMI|VNC)\s+(\d{1,3}(?:\.\d{1,3}){3})\s+(\d+)\s+(\S+)\s+(.*)$`)
 
-	// Εξαγωγή μεταδεδομένων banner: (name:APP01) (domain:corp.local) (signing:False) (SMBv1:True).
+	// Extract banner metadata pairs: (name:APP01) (domain:corp.local) (signing:False) (SMBv1:True).
 	kvParenRegex = regexp.MustCompile(`\(([a-zA-Z0-9_-]+):([^)]+)\)`)
 
-	// Αναγνώριση γραμμής SMB Share με δικαιώματα READ / WRITE.
+	// Match an SMB share enumeration line with READ / WRITE permissions.
 	shareLineRegex = regexp.MustCompile(`^([^\s]+)\s+(READ(?:,\s*WRITE)?|WRITE(?:,\s*READ)?)\s*(.*)$`)
 
-	// Έλεγχος NTLM hash (LM:NT ή σκέτο NT 32-hex).
+	// Match NTLM hashes (LM:NT pair or standalone 32-hex NT hash).
 	ntlmPairRegex   = regexp.MustCompile(`^[0-9a-fA-F]{32}:[0-9a-fA-F]{32}$`)
 	ntlmSingleRegex = regexp.MustCompile(`^[0-9a-fA-F]{32}$`)
 )
 
-// LooksLikeNetExec ελέγχει γρήγορα αν ένα αρχείο κειμένου περιέχει δομημένες γραμμές NetExec / CrackMapExec.
+// LooksLikeNetExec quickly checks whether a text file contains structured NetExec / CrackMapExec lines.
 func LooksLikeNetExec(raw []byte) bool {
 	sample := raw
 	if len(sample) > 8192 {
@@ -46,9 +46,9 @@ func LooksLikeNetExec(raw []byte) bool {
 	return false
 }
 
-// Parse μετατρέπει έξοδο NetExec / CrackMapExec σε Ontology v2 GraphMutations:
-// κόμβοι HOST, VHOST, SERVICE, IDENTITY, SECRET (με AliasSecretHash για potfile correlation!),
-// ακμές AUTHENTICATES_TO, AUTH_FAILED_ON, CAN_ACCESS_RESOURCE και FINDINGs (MISCONFIG).
+// Parse converts NetExec / CrackMapExec output into Ontology v2 GraphMutations:
+// HOST, VHOST, SERVICE, IDENTITY, and SECRET nodes (with AliasSecretHash for potfile correlation),
+// AUTHENTICATES_TO, AUTH_FAILED_ON, CAN_ACCESS_RESOURCE edges, and MISCONFIG findings.
 func Parse(raw []byte, _ model.SourceMeta) ([]model.GraphMutation, error) {
 	scanner := bufio.NewScanner(bytes.NewReader(raw))
 	scanner.Buffer(make([]byte, 64*1024), 2*1024*1024)
@@ -133,7 +133,7 @@ func Parse(raw []byte, _ model.SourceMeta) ([]model.GraphMutation, error) {
 	}
 
 	if err := scanner.Err(); err != nil {
-		return nil, fmt.Errorf("σφάλμα ανάγνωσης NetExec log: %w", err)
+		return nil, fmt.Errorf("error reading NetExec log: %w", err)
 	}
 
 	if len(mut.Nodes) == 0 && len(mut.Edges) == 0 {
@@ -266,7 +266,7 @@ func parseAuthLine(
 		}
 	}
 
-	// Στα αποτυχημένα logins του nxc υπάρχει συχνά "STATUS_LOGON_FAILURE" στο τέλος -> το αφαιρούμε!
+	// Failed nxc logins often append a trailing "STATUS_LOGON_FAILURE" token; strip it.
 	if !succeeded {
 		if spIdx := strings.Index(cleaned, " STATUS_"); spIdx > 0 {
 			cleaned = strings.TrimSpace(cleaned[:spIdx])
@@ -416,7 +416,7 @@ func parseShareLine(
 		Confidence: 95,
 	})
 
-	// Σύνδεση της ενεργής ταυτότητας χρήστη με το συγκεκριμένο share και τα ακριβή δικαιώματά της!
+	// Link the active user identity to this share along with its exact permissions.
 	if activeIdentKey != "" {
 		addEdgeOnce(mut, seenEdges, model.EdgeInput{
 			SourceKey:  activeIdentKey,

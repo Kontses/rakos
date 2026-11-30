@@ -1,7 +1,7 @@
 package cli
 
-// AgySkillMarkdown είναι το ενσωματωμένο πρότυπο SKILL.md που γράφει το `rakos init --agy`
-// στο `.agents/skills/rakos-pentest/SKILL.md` ώστε το Antigravity (agy) στο Kali να φορτώνει αυτόματα τη ροή εργασίας.
+// AgySkillMarkdown is the embedded SKILL.md template written by `rakos init --agy`
+// to `.agents/skills/rakos-pentest/SKILL.md` so Antigravity (agy) automatically loads the workflow.
 const AgySkillMarkdown = `---
 name: rakos-pentest
 description: >-

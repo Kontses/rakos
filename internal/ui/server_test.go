@@ -31,10 +31,10 @@ func TestGraphUILensesBlastRadiusAndEvidenceSave(t *testing.T) {
 	}
 	eng := engine.New(st)
 
-	// Δημιουργία 3 Hosts:
+	// Seed 3 Hosts:
 	// - 10.10.10.5 (VALID login + Gateway)
 	// - 10.10.10.12 (FAILED login)
-	// - 172.16.10.25 (Ανοιχτό SSH 22/tcp -> UNTESTED για το secret!)
+	// - 172.16.10.25 (Open SSH 22/tcp -> UNTESTED for the secret)
 	_, err = eng.ApplyMutations(ctx, []model.GraphMutation{{
 		Nodes: []model.NodeInput{
 			{
@@ -120,7 +120,7 @@ func TestGraphUILensesBlastRadiusAndEvidenceSave(t *testing.T) {
 	ts := httptest.NewServer(handler)
 	defer ts.Close()
 
-	// 1. Έλεγχος σερβιρίσματος του offline embedded UI (μηδέν CDN!).
+	// 1. Verify serving of the offline embedded UI (zero external CDNs).
 	resp, err := http.Get(ts.URL + "/")
 	if err != nil {
 		t.Fatal(err)
@@ -128,10 +128,10 @@ func TestGraphUILensesBlastRadiusAndEvidenceSave(t *testing.T) {
 	indexHTML, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
 	if !strings.Contains(string(indexHTML), "Rakos — Graph Explorer") || strings.Contains(string(indexHTML), "https://") {
-		t.Fatalf("το index.html πρέπει να είναι 100%% offline χωρίς εξωτερικά URLs: %s", string(indexHTML))
+		t.Fatalf("index.html must be 100%% offline without external URLs: %s", string(indexHTML))
 	}
 
-	// 2. Έλεγχος Blast Radius Lens -> Πρέπει να περιέχει valid, failed ΚΑΙ untested ακμές!
+	// 2. Verify Blast Radius Lens -> must contain valid, failed, AND untested edges.
 	brResp, err := http.Get(ts.URL + "/api/graph/blast-radius?id=" + secID)
 	if err != nil {
 		t.Fatal(err)
@@ -147,10 +147,10 @@ func TestGraphUILensesBlastRadiusAndEvidenceSave(t *testing.T) {
 		kinds[ed.Kind] = true
 	}
 	if !kinds["valid"] || !kinds["failed"] || !kinds["untested"] {
-		t.Fatalf("το Blast Radius έπρεπε να έχει valid, failed ΚΑΙ untested ακμές! Βρέθηκαν: %+v (edges=%+v)", kinds, brGraph.Edges)
+		t.Fatalf("Blast Radius should include valid, failed, AND untested edges! Got: %+v (edges=%+v)", kinds, brGraph.Edges)
 	}
 
-	// 3. Έλεγχος Topology Lens -> Περιέχει pivot ακμή (ligolo0) και 0 raw SERVICE κόμβους στον καμβά!
+	// 3. Verify Topology Lens -> contains pivot edge (ligolo0) and 0 raw SERVICE nodes on the canvas.
 	topoResp, err := http.Get(ts.URL + "/api/graph/topology")
 	if err != nil {
 		t.Fatal(err)
@@ -160,11 +160,11 @@ func TestGraphUILensesBlastRadiusAndEvidenceSave(t *testing.T) {
 	topoResp.Body.Close()
 	for _, n := range topoGraph.Nodes {
 		if n.Type == "SERVICE" || n.Type == "ENDPOINT" {
-			t.Fatalf("τα raw ports/endpoints ΔΕΝ επιτρέπονται πάνω στον καμβά τοπολογίας: %+v", n)
+			t.Fatalf("raw ports/endpoints MUST NOT appear on the topology canvas: %+v", n)
 		}
 	}
 
-	// 4. Έλεγχος Node Inspector & OpSec Secret Redaction!
+	// 4. Verify Node Inspector & OpSec Secret Redaction.
 	detResp, err := http.Get(ts.URL + "/api/node?id=" + secID)
 	if err != nil {
 		t.Fatal(err)
@@ -172,10 +172,10 @@ func TestGraphUILensesBlastRadiusAndEvidenceSave(t *testing.T) {
 	detBytes, _ := io.ReadAll(detResp.Body)
 	detResp.Body.Close()
 	if strings.Contains(string(detBytes), "SuperConfidentialPass!2026") || !strings.Contains(string(detBytes), "[REDACTED:") {
-		t.Fatalf("ΔΙΑΡΡΟΗ SECRET στο /api/node: %s", string(detBytes))
+		t.Fatalf("SECRET LEAK in /api/node: %s", string(detBytes))
 	}
 
-	// 5. Έλεγχος αποθήκευσης PNG στο evidence/ (και προστασίας από path traversal!).
+	// 5. Verify saving PNG into evidence/ (and path traversal protection).
 	tinyPNG := []byte{0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A}
 	saveBody, _ := json.Marshal(map[string]string{
 		"filename": "../../attack_path_test.png",
@@ -187,12 +187,12 @@ func TestGraphUILensesBlastRadiusAndEvidenceSave(t *testing.T) {
 	}
 	if saveResp.StatusCode != http.StatusOK {
 		b, _ := io.ReadAll(saveResp.Body)
-		t.Fatalf("αποτυχία /api/save-evidence (%d): %s", saveResp.StatusCode, string(b))
+		t.Fatalf("/api/save-evidence failed (%d): %s", saveResp.StatusCode, string(b))
 	}
 	saveResp.Body.Close()
 
 	expectedFile := filepath.Join(wsDir, "evidence", "attack_path_test.png")
 	if _, err := os.Stat(expectedFile); err != nil {
-		t.Fatalf("δεν δημιουργήθηκε το PNG μέσα στον ασφαλή φάκελο evidence/: %v", err)
+		t.Fatalf("PNG was not created inside safe evidence/ directory: %v", err)
 	}
 }

@@ -321,7 +321,7 @@ func (s *Server) executeTool(ctx context.Context, name string, args map[string]a
 	case "record_analyst_observation":
 		data, err = s.handleRecordObservation(ctx, args)
 	default:
-		return errorToolResult(fmt.Sprintf("άγνωστο εργαλείο MCP: %s", name))
+		return errorToolResult(fmt.Sprintf("unknown MCP tool: %s", name))
 	}
 
 	if err != nil {
@@ -403,7 +403,7 @@ func (s *Server) handleOverview(ctx context.Context, args map[string]any) (any, 
 func (s *Server) handleHostContext(ctx context.Context, args map[string]any) (any, error) {
 	target := stringArg(args, "target")
 	if target == "" {
-		return nil, fmt.Errorf("η παράμετρος 'target' είναι υποχρεωτική")
+		return nil, fmt.Errorf("parameter 'target' is required")
 	}
 	maxHops := intArg(args, "max_hops", 2, 1, 5)
 	maxNodes := intArg(args, "max_nodes", 40, 1, 100)
@@ -500,7 +500,7 @@ func (s *Server) handleListFindings(ctx context.Context, args map[string]any) (a
 func (s *Server) handleGetEvidence(ctx context.Context, args map[string]any) (any, error) {
 	id := stringArg(args, "id")
 	if id == "" {
-		return nil, fmt.Errorf("η παράμετρος 'id' είναι υποχρεωτική")
+		return nil, fmt.Errorf("parameter 'id' is required")
 	}
 
 	st, _, err := s.openDB(args)
@@ -514,7 +514,7 @@ func (s *Server) handleGetEvidence(ctx context.Context, args map[string]any) (an
 		return nil, err
 	}
 	if len(records) == 0 {
-		return nil, fmt.Errorf("δεν βρέθηκαν εγγραφές evidence για το %q", id)
+		return nil, fmt.Errorf("no evidence records found for %q", id)
 	}
 
 	return map[string]any{
@@ -526,7 +526,7 @@ func (s *Server) handleGetEvidence(ctx context.Context, args map[string]any) (an
 func (s *Server) handleIngestOutput(ctx context.Context, args map[string]any) (any, error) {
 	path := stringArg(args, "path")
 	if path == "" {
-		return nil, fmt.Errorf("η παράμετρος 'path' είναι υποχρεωτική")
+		return nil, fmt.Errorf("parameter 'path' is required")
 	}
 
 	st, eng, err := s.openDB(args)
@@ -593,7 +593,7 @@ func (s *Server) handleExportReport(ctx context.Context, args map[string]any) (a
 
 	if outPath != "" {
 		if err := os.WriteFile(outPath, []byte(md), 0o644); err != nil {
-			return nil, fmt.Errorf("εγγραφή report στο %s: %w", outPath, err)
+			return nil, fmt.Errorf("writing report to %s: %w", outPath, err)
 		}
 		return map[string]any{
 			"status":        "written",
@@ -610,7 +610,7 @@ func (s *Server) handleExportReport(ctx context.Context, args map[string]any) (a
 func (s *Server) handleRecordObservation(ctx context.Context, args map[string]any) (any, error) {
 	action := strings.ToLower(stringArg(args, "action"))
 	if action == "" {
-		return nil, fmt.Errorf("η παράμετρος 'action' είναι υποχρεωτική")
+		return nil, fmt.Errorf("parameter 'action' is required")
 	}
 
 	st, eng, err := s.openDB(args)
@@ -629,7 +629,7 @@ func (s *Server) handleRecordObservation(ctx context.Context, args map[string]an
 			sev = "info"
 		}
 		if target == "" || title == "" {
-			return nil, fmt.Errorf("το add_note απαιτεί 'target' και 'title'")
+			return nil, fmt.Errorf("add_note requires 'target' and 'title'")
 		}
 
 		var mut model.GraphMutation
@@ -694,10 +694,10 @@ func (s *Server) handleRecordObservation(ctx context.Context, args map[string]an
 		statusStr := strings.ToUpper(stringArg(args, "status"))
 		details := stringArg(args, "details")
 		if targetID == "" || statusStr == "" {
-			return nil, fmt.Errorf("το set_status απαιτεί 'target_id' και 'status'")
+			return nil, fmt.Errorf("set_status requires 'target_id' and 'status'")
 		}
 		if len(strings.TrimSpace(details)) < 4 {
-			return nil, fmt.Errorf("το set_status απαιτεί τεκμηρίωση στο πεδίο 'details'")
+			return nil, fmt.Errorf("set_status requires justification in 'details'")
 		}
 		updated, err := eng.SetStatusByID(ctx, targetID, model.EdgeStatus(statusStr), "[mcp_agent] "+details)
 		if err != nil {
@@ -715,7 +715,7 @@ func (s *Server) handleRecordObservation(ctx context.Context, args map[string]an
 		level := strings.ToUpper(stringArg(args, "access_level"))
 		via := stringArg(args, "via")
 		if target == "" || level == "" {
-			return nil, fmt.Errorf("το set_host_access απαιτεί 'target' και 'access_level'")
+			return nil, fmt.Errorf("set_host_access requires 'target' and 'access_level'")
 		}
 		if err := eng.AddAccess(ctx, engine.AccessSpec{
 			HostRef: target,
@@ -785,7 +785,7 @@ func (s *Server) handleRecordObservation(ctx context.Context, args map[string]an
 		return map[string]any{"status": "promoted", "finding_id": findID}, nil
 
 	default:
-		return nil, fmt.Errorf("μη υποστηριζόμενο action %q", action)
+		return nil, fmt.Errorf("unsupported action %q", action)
 	}
 }
 
@@ -824,7 +824,7 @@ func ensureMCPTarget(
 		})
 		return resolvedKey, nil
 	}
-	return "", fmt.Errorf("ο στόχος %q δεν υπάρχει στη βάση", rawRef)
+	return "", fmt.Errorf("target %q does not exist in the database", rawRef)
 }
 
 func stringArg(args map[string]any, key string) string {

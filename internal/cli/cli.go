@@ -27,24 +27,28 @@ import (
 	"github.com/Kontses/rakos/internal/watcher"
 )
 
-// Version είναι η τρέχουσα έκδοση του εκτελέσιμου Rakos.
-const Version = "0.6.0"
+// Version is the current release version of the Rakos binary.
+const Version = "0.7.0"
 
-// App εκτελεί τις εντολές γραμμής εντολών του Rakos.
+// App executes Rakos command-line subcommands.
 type App struct {
-	In  io.Reader
-	Out io.Writer
-	Err io.Writer
+	In       io.Reader
+	Out      io.Writer
+	Err      io.Writer
+	useColor bool
 }
 
-// NewApp δημιουργεί CLI App με καθορισμένα streams εξόδου (διευκολύνει τα automated tests).
+// NewApp creates a CLI App bound to the given output streams (facilitating automated tests).
 func NewApp(out, errOut io.Writer) *App {
 	return &App{In: os.Stdin, Out: out, Err: errOut}
 }
 
-// Run επεξεργάζεται τα ορίσματα γραμμής εντολών και εκτελεί την αντίστοιχη υποεντολή.
+// Run parses command-line arguments and dispatches the requested subcommand.
 func (a *App) Run(ctx context.Context, args []string) error {
-	explicitDB, rest := extractGlobalDBFlag(args)
+	forceColor, disableColor, colorFiltered := extractColorFlags(args)
+	a.useColor = shouldColorize(a.Out, forceColor, disableColor)
+
+	explicitDB, rest := extractGlobalDBFlag(colorFiltered)
 	if len(rest) == 0 {
 		a.printUsage()
 		return nil
@@ -54,15 +58,8 @@ func (a *App) Run(ctx context.Context, args []string) error {
 	subArgs := rest[1:]
 
 	dbPath := explicitDB
-	if dbPath == "" {
-		if sub == "init" {
-			dbPath = strings.TrimSpace(os.Getenv("RAKOS_DB"))
-			if dbPath == "" {
-				dbPath = "engagement.db"
-			}
-		} else {
-			dbPath = DiscoverDBPath("")
-		}
+	if dbPath == "" && sub != "init" && sub != "shell" && sub != "target" && sub != "targets" && sub != "update" && sub != "upgrade" {
+		dbPath = DiscoverDBPath("")
 	}
 
 	switch sub {
@@ -81,7 +78,7 @@ func (a *App) Run(ctx context.Context, args []string) error {
 		return nil
 	}
 
-	// Αν δόθηκε -h ή --help σε οποιαδήποτε υποεντολή (π.χ. `rakos add --help`), εμφανίζουμε τη βοήθειά της με exit 0!
+	// If -h or --help is passed to any subcommand (e.g., `rakos add --help`), print subcommand help and exit 0.
 	if hasHelpFlag(subArgs) {
 		if a.printSubcommandHelp(sub) {
 			return nil
@@ -139,12 +136,18 @@ func (a *App) Run(ctx context.Context, args []string) error {
 		return a.cmdUI(ctx, dbPath, subArgs)
 	case "mcp":
 		return a.cmdMCP(ctx, dbPath, subArgs)
+	case "shell":
+		return a.cmdShell(subArgs)
+	case "target", "targets":
+		return a.cmdTarget(ctx, subArgs)
+	case "update", "upgrade":
+		return a.cmdUpdate(ctx, subArgs)
 	default:
-		return fmt.Errorf("άγνωστη εντολή %q (τρέξε 'rakos help' για οδηγίες)", sub)
+		return fmt.Errorf("unknown command %q (run 'rakos help' for usage)", sub)
 	}
 }
 
-// extractGlobalDBFlag εξάγει το explicit --db flag αν δόθηκε (αλλιώς επιστρέφει "" ώστε το Run να καλέσει DiscoverDBPath).
+// extractGlobalDBFlag extracts an explicit --db flag if present (otherwise returns "" so Run invokes DiscoverDBPath).
 func extractGlobalDBFlag(args []string) (string, []string) {
 	dbPath := ""
 	var cleaned []string
@@ -175,7 +178,9 @@ func openEngine(dbPath string) (*store.Store, *engine.Engine, error) {
 func (a *App) cmdInit(ctx context.Context, dbPath string, args []string) error {
 	fs := flag.NewFlagSet("init", flag.ContinueOnError)
 	fs.SetOutput(a.Err)
-	withAgy := fs.Bool("agy", false, "δημιουργία Antigravity Skill (.agents/skills/rakos-pentest/SKILL.md)")
+	withAgy := fs.Bool("agy", false, "generate Antigravity skill (.agents/skills/rakos-pentest/SKILL.md)")
+	noNotes := fs.Bool("no-notes", false, "skip automatic creation of the notes.md template")
+	customName := fs.String("name", "", "custom target name for the notes.md header")
 	if err := fs.Parse(reorderFlagsFirst(args)); err != nil {
 		return err
 	}
@@ -188,23 +193,32 @@ func (a *App) cmdInit(ctx context.Context, dbPath string, args []string) error {
 	for _, subDir := range []string{"recon", "exploits", "loot", "evidence"} {
 		full := filepath.Join(targetDir, subDir)
 		if err := os.MkdirAll(full, 0o755); err != nil {
-			return fmt.Errorf("δημιουργία φακέλου %s: %w", full, err)
+			return fmt.Errorf("create directory %s: %w", full, err)
 		}
+	}
+
+	notesCreated := false
+	if !*noNotes {
+		created, _, err := EnsureNotesFile(targetDir, *customName)
+		if err != nil {
+			return fmt.Errorf("create notes.md: %w", err)
+		}
+		notesCreated = created
 	}
 
 	if *withAgy {
 		skillDir := filepath.Join(targetDir, ".agents", "skills", "rakos-pentest")
 		if err := os.MkdirAll(skillDir, 0o755); err != nil {
-			return fmt.Errorf("δημιουργία φακέλου agy skill: %w", err)
+			return fmt.Errorf("create agy skill directory: %w", err)
 		}
 		skillFile := filepath.Join(skillDir, "SKILL.md")
 		if err := os.WriteFile(skillFile, []byte(AgySkillMarkdown), 0o644); err != nil {
-			return fmt.Errorf("εγγραφή SKILL.md: %w", err)
+			return fmt.Errorf("write SKILL.md: %w", err)
 		}
 	}
 
 	effectiveDB := dbPath
-	if targetDir != "." && dbPath == "engagement.db" && os.Getenv("RAKOS_DB") == "" {
+	if effectiveDB == "" {
 		effectiveDB = filepath.Join(targetDir, "engagement.db")
 	}
 
@@ -219,18 +233,25 @@ func (a *App) cmdInit(ctx context.Context, dbPath string, args []string) error {
 		return err
 	}
 
-	fmt.Fprintf(a.Out, "Αρχικοποιήθηκε το workspace στο %s\n", filepath.Clean(targetDir))
-	fmt.Fprintf(a.Out, "  Φάκελοι : recon/, exploits/, loot/, evidence/\n")
-	if *withAgy {
-		fmt.Fprintf(a.Out, "  AI Skill: .agents/skills/rakos-pentest/SKILL.md\n")
+	fmt.Fprintf(a.Out, "Initialized workspace at %s\n", filepath.Clean(targetDir))
+	fmt.Fprintf(a.Out, "  Directories: recon/, exploits/, loot/, evidence/\n")
+	if !*noNotes {
+		if notesCreated {
+			fmt.Fprintf(a.Out, "  Notes      : notes.md (created structured template)\n")
+		} else {
+			fmt.Fprintf(a.Out, "  Notes      : notes.md (kept existing file)\n")
+		}
 	}
-	fmt.Fprintf(a.Out, "  Βάση    : %s (κόμβοι: %d, ακμές: %d)\n", effectiveDB, stats.TotalNodes, stats.TotalEdges)
+	if *withAgy {
+		fmt.Fprintf(a.Out, "  AI Skill   : .agents/skills/rakos-pentest/SKILL.md\n")
+	}
+	fmt.Fprintf(a.Out, "  Database   : %s (nodes: %d, edges: %d)\n", effectiveDB, stats.TotalNodes, stats.TotalEdges)
 	return nil
 }
 
 func (a *App) cmdIngest(ctx context.Context, dbPath string, args []string) error {
 	if len(args) == 0 {
-		return errors.New("χρήση: rakos ingest <αρχείο_ή_φάκελος>")
+		return errors.New("usage: rakos ingest <file_or_dir>")
 	}
 	target := args[0]
 
@@ -246,7 +267,7 @@ func (a *App) cmdIngest(ctx context.Context, dbPath string, args []string) error
 		return err
 	}
 	if len(reports) == 0 {
-		fmt.Fprintf(a.Out, "Δεν βρέθηκαν υποστηριζόμενα δομημένα αρχεία στο %s\n", target)
+		fmt.Fprintf(a.Out, "No supported structured scan files found at %s\n", target)
 		return nil
 	}
 
@@ -255,23 +276,23 @@ func (a *App) cmdIngest(ctx context.Context, dbPath string, args []string) error
 	for _, rep := range reports {
 		if rep.Result.SkippedDuplicate {
 			skippedCount++
-			fmt.Fprintf(a.Out, "  [=] παράλειψη (ήδη επεξεργασμένο): %s (%s)\n", rep.FilePath, rep.Format)
+			fmt.Fprintf(a.Out, "  [=] skipped (already ingested): %s (%s)\n", rep.FilePath, rep.Format)
 			continue
 		}
 		ingestedCount++
-		fmt.Fprintf(a.Out, "  [+] εισήχθη [%s] %s -> κόμβοι: %d, ακμές: %d (%s)\n",
+		fmt.Fprintf(a.Out, "  [+] ingested [%s] %s -> nodes: %d, edges: %d (%s)\n",
 			rep.Format, rep.FilePath, rep.Result.NodesTouched, rep.Result.EdgesTouched, rep.Result.EvidenceID)
 	}
-	fmt.Fprintf(a.Out, "Ολοκληρώθηκε: %d νέα/ενημερωμένα αρχεία, %d διπλότυπα παραλείφθηκαν.\n", ingestedCount, skippedCount)
+	fmt.Fprintf(a.Out, "Completed: %d new/updated files, %d duplicates skipped.\n", ingestedCount, skippedCount)
 	return nil
 }
 
 func (a *App) cmdWatch(ctx context.Context, dbPath string, args []string) error {
 	fs := flag.NewFlagSet("watch", flag.ContinueOnError)
 	fs.SetOutput(a.Err)
-	settle := fs.Duration("settle", 750*time.Millisecond, "χρόνος σταθεροποίησης αρχείου (debounce)")
-	withUI := fs.Bool("ui", false, "προαιρετική παράλληλη εκκίνηση του τοπικού Graph UI (127.0.0.1)")
-	uiPort := fs.Int("ui-port", 8484, "θύρα του προαιρετικού Graph UI όταν δοθεί --ui")
+	settle := fs.Duration("settle", 750*time.Millisecond, "file write settle/debounce window")
+	withUI := fs.Bool("ui", false, "optionally launch the local Graph UI alongside the watcher (127.0.0.1)")
+	uiPort := fs.Int("ui-port", 8484, "listen port for the optional Graph UI when --ui is passed")
 	if err := fs.Parse(reorderFlagsFirst(args)); err != nil {
 		return err
 	}
@@ -285,7 +306,7 @@ func (a *App) cmdWatch(ctx context.Context, dbPath string, args []string) error 
 		return err
 	}
 	if !info.IsDir() {
-		return fmt.Errorf("το %q δεν είναι φάκελος", watchDir)
+		return fmt.Errorf("%q is not a directory", watchDir)
 	}
 
 	st, eng, err := openEngine(dbPath)
@@ -300,12 +321,12 @@ func (a *App) cmdWatch(ctx context.Context, dbPath string, args []string) error 
 		SettleWindow: *settle,
 		OnIngested: func(rep ingest.FileReport) {
 			now := time.Now().Format("15:04:05")
-			fmt.Fprintf(a.Out, "[%s] + [%s] %s -> κόμβοι: %d, ακμές: %d (%s)\n",
+			fmt.Fprintf(a.Out, "[%s] + [%s] %s -> nodes: %d, edges: %d (%s)\n",
 				now, rep.Format, rep.FilePath, rep.Result.NodesTouched, rep.Result.EdgesTouched, rep.Result.EvidenceID)
 		},
 		OnError: func(path string, err error) {
 			now := time.Now().Format("15:04:05")
-			fmt.Fprintf(a.Err, "[%s] ! σφάλμα στο %s: %v\n", now, path, err)
+			fmt.Fprintf(a.Err, "[%s] ! error on %s: %v\n", now, path, err)
 		},
 	})
 
@@ -320,13 +341,13 @@ func (a *App) cmdWatch(ctx context.Context, dbPath string, args []string) error 
 		})
 		go func() {
 			if uErr := uiSrv.ListenAndServe(sigCtx); uErr != nil {
-				fmt.Fprintf(a.Err, "[!] σφάλμα Graph UI: %v\n", uErr)
+				fmt.Fprintf(a.Err, "[!] Graph UI error: %v\n", uErr)
 			}
 		}()
-		fmt.Fprintf(a.Out, "Rakos Graph UI ενεργό στο http://%s\n", uiAddr)
+		fmt.Fprintf(a.Out, "Rakos Graph UI listening on http://%s\n", uiAddr)
 	}
 
-	fmt.Fprintf(a.Out, "Rakos Watcher ενεργός στο %q (βάση: %s, settle: %s). Πάτησε Ctrl+C για τερματισμό.\n",
+	fmt.Fprintf(a.Out, "Rakos Watcher active on %q (database: %s, settle: %s). Press Ctrl+C to stop.\n",
 		filepath.Clean(watchDir), dbPath, settle.String())
 	return w.Run(sigCtx)
 }
@@ -334,7 +355,7 @@ func (a *App) cmdWatch(ctx context.Context, dbPath string, args []string) error 
 func (a *App) cmdStatus(ctx context.Context, dbPath string, args []string) error {
 	fs := flag.NewFlagSet("status", flag.ContinueOnError)
 	fs.SetOutput(a.Err)
-	asJSON := fs.Bool("json", false, "έξοδος σε μορφή JSON")
+	asJSON := fs.Bool("json", false, "output in JSON format")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -354,23 +375,23 @@ func (a *App) cmdStatus(ctx context.Context, dbPath string, args []string) error
 		return writeJSON(a.Out, stats)
 	}
 
-	fmt.Fprintf(a.Out, "=== Rakos Κατάσταση Γραφήματος (%s) ===\n", dbPath)
-	fmt.Fprintf(a.Out, "Σύνολο Κόμβων     : %d\n", stats.TotalNodes)
+	fmt.Fprintf(a.Out, "=== Rakos Graph Status (%s) ===\n", dbPath)
+	fmt.Fprintf(a.Out, "Total Nodes       : %d\n", stats.TotalNodes)
 	for _, k := range sortedKeys(stats.NodesByType) {
 		fmt.Fprintf(a.Out, "  - %-14s: %d\n", k, stats.NodesByType[k])
 	}
-	fmt.Fprintf(a.Out, "Σύνολο Ακμών      : %d\n", stats.TotalEdges)
+	fmt.Fprintf(a.Out, "Total Edges       : %d\n", stats.TotalEdges)
 	for _, k := range sortedKeys(stats.EdgesByStatus) {
 		fmt.Fprintf(a.Out, "  - %-14s: %d\n", k, stats.EdgesByStatus[k])
 	}
-	fmt.Fprintf(a.Out, "Αρχεία Evidence   : %d\n", stats.TotalEvidence)
+	fmt.Fprintf(a.Out, "Evidence Files    : %d\n", stats.TotalEvidence)
 	return nil
 }
 
 func (a *App) cmdHosts(ctx context.Context, dbPath string, args []string) error {
 	fs := flag.NewFlagSet("hosts", flag.ContinueOnError)
 	fs.SetOutput(a.Err)
-	asJSON := fs.Bool("json", false, "έξοδος σε μορφή JSON")
+	asJSON := fs.Bool("json", false, "output in JSON format")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -389,7 +410,7 @@ func (a *App) cmdHosts(ctx context.Context, dbPath string, args []string) error 
 		return writeJSON(a.Out, hosts)
 	}
 	if len(hosts) == 0 {
-		fmt.Fprintln(a.Out, "Δεν υπάρχουν καταχωρημένοι κόμβοι HOST στη βάση.")
+		fmt.Fprintln(a.Out, "No HOST nodes recorded in the database.")
 		return nil
 	}
 
@@ -405,8 +426,8 @@ func (a *App) cmdHosts(ctx context.Context, dbPath string, args []string) error 
 func (a *App) cmdFindings(ctx context.Context, dbPath string, args []string) error {
 	fs := flag.NewFlagSet("findings", flag.ContinueOnError)
 	fs.SetOutput(a.Err)
-	statusFilter := fs.String("status", "", "φίλτρο κατάστασης (π.χ. DISCOVERED, VERIFIED, FALSE_POSITIVE)")
-	asJSON := fs.Bool("json", false, "έξοδος σε μορφή JSON")
+	statusFilter := fs.String("status", "", "filter by status (e.g. DISCOVERED, VERIFIED, FALSE_POSITIVE)")
+	asJSON := fs.Bool("json", false, "output in JSON format")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -437,7 +458,7 @@ func (a *App) cmdFindings(ctx context.Context, dbPath string, args []string) err
 		return writeJSON(a.Out, findings)
 	}
 	if len(findings) == 0 {
-		fmt.Fprintln(a.Out, "Δεν βρέθηκαν ευρήματα.")
+		fmt.Fprintln(a.Out, "No findings found.")
 		return nil
 	}
 
@@ -453,7 +474,7 @@ func (a *App) cmdFindings(ctx context.Context, dbPath string, args []string) err
 func (a *App) cmdCreds(ctx context.Context, dbPath string, args []string) error {
 	fs := flag.NewFlagSet("creds", flag.ContinueOnError)
 	fs.SetOutput(a.Err)
-	asJSON := fs.Bool("json", false, "έξοδος σε μορφή JSON")
+	asJSON := fs.Bool("json", false, "output in JSON format")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -472,7 +493,7 @@ func (a *App) cmdCreds(ctx context.Context, dbPath string, args []string) error 
 		return writeJSON(a.Out, creds)
 	}
 	if len(creds) == 0 {
-		fmt.Fprintln(a.Out, "Δεν υπάρχουν αποθηκευμένα credentials στη βάση.")
+		fmt.Fprintln(a.Out, "No credentials stored in the database.")
 		return nil
 	}
 
@@ -489,7 +510,7 @@ func (a *App) cmdCreds(ctx context.Context, dbPath string, args []string) error 
 func (a *App) cmdGaps(ctx context.Context, dbPath string, args []string) error {
 	fs := flag.NewFlagSet("gaps", flag.ContinueOnError)
 	fs.SetOutput(a.Err)
-	asJSON := fs.Bool("json", false, "έξοδος σε μορφή JSON")
+	asJSON := fs.Bool("json", false, "output in JSON format")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -516,9 +537,9 @@ func (a *App) cmdGaps(ctx context.Context, dbPath string, args []string) error {
 		})
 	}
 
-	fmt.Fprintln(a.Out, "=== [1] Ευκαιρίες Pivot (Credentials σε Hosts χωρίς Shell / access_level=NONE) ===")
+	fmt.Fprintln(a.Out, "=== [1] Pivot Opportunities (Credentials on Hosts without Shell / access_level=NONE) ===")
 	if len(pivots) == 0 {
-		fmt.Fprintln(a.Out, "  (Καμία εκκρεμής ευκαιρία pivot)")
+		fmt.Fprintln(a.Out, "  (No pending pivot opportunities)")
 	} else {
 		tw := tabwriter.NewWriter(a.Out, 0, 0, 2, ' ', 0)
 		fmt.Fprintln(tw, "  HOST\tCREDENTIAL\tSTATUS\tTARGET\tOPEN_SERVICES")
@@ -529,9 +550,9 @@ func (a *App) cmdGaps(ctx context.Context, dbPath string, args []string) error {
 		_ = tw.Flush()
 	}
 
-	fmt.Fprintln(a.Out, "\n=== [2] Κενά Κάλυψης (Υπηρεσίες & Endpoints χωρίς Findings / Περαιτέρω Έλεγχο) ===")
+	fmt.Fprintln(a.Out, "\n=== [2] Coverage Gaps (Services & Endpoints without Findings / Further Testing) ===")
 	if len(gaps) == 0 {
-		fmt.Fprintln(a.Out, "  (Δεν εντοπίστηκαν κενά κάλυψης)")
+		fmt.Fprintln(a.Out, "  (No coverage gaps detected)")
 	} else {
 		tw := tabwriter.NewWriter(a.Out, 0, 0, 2, ' ', 0)
 		fmt.Fprintln(tw, "  NODE_ID\tTYPE\tLABEL")
@@ -546,12 +567,12 @@ func (a *App) cmdGaps(ctx context.Context, dbPath string, args []string) error {
 func (a *App) cmdSetStatus(ctx context.Context, dbPath string, status model.EdgeStatus, args []string) error {
 	fs := flag.NewFlagSet("status-update", flag.ContinueOnError)
 	fs.SetOutput(a.Err)
-	note := fs.String("m", "", "σημείωση τεκμηρίωσης αναλυτή")
+	note := fs.String("m", "", "analyst verification note")
 	if err := fs.Parse(reorderFlagsFirst(args)); err != nil {
 		return err
 	}
 	if fs.NArg() == 0 {
-		return fmt.Errorf("χρήση: rakos %s <finding_id_ή_edge_id> [-m \"σημείωση\"]", strings.ToLower(string(status)))
+		return fmt.Errorf("usage: rakos %s <finding_id_or_edge_id> [-m \"note\"]", strings.ToLower(string(status)))
 	}
 	targetID := fs.Arg(0)
 
@@ -565,7 +586,7 @@ func (a *App) cmdSetStatus(ctx context.Context, dbPath string, status model.Edge
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(a.Out, "Ενημερώθηκε η κατάσταση σε %s για %q (%d ακμές).\n", status, targetID, updated)
+	fmt.Fprintf(a.Out, "Updated status to %s for %q (%d edges).\n", status, targetID, updated)
 	return nil
 }
 
@@ -574,7 +595,7 @@ func (a *App) cmdCredAction(ctx context.Context, dbPath string, args []string) e
 		return a.cmdCreds(ctx, dbPath, args[minInt(len(args), 1):])
 	}
 	if args[0] != "add" {
-		return fmt.Errorf("άγνωστη υποεντολή cred %q (διαθέσιμες: add, list)", args[0])
+		return fmt.Errorf("unknown cred subcommand %q (available: add, list)", args[0])
 	}
 	return a.cmdAddSecret(ctx, dbPath, args[1:])
 }
@@ -582,17 +603,17 @@ func (a *App) cmdCredAction(ctx context.Context, dbPath string, args []string) e
 func (a *App) cmdNote(ctx context.Context, dbPath string, args []string) error {
 	fs := flag.NewFlagSet("note", flag.ContinueOnError)
 	fs.SetOutput(a.Err)
-	target := fs.String("target", "", "στόχος (IP, domain, node ID ή canonical_key)")
-	title := fs.String("title", "", "τίτλος ευρήματος ή παρατήρησης")
-	category := fs.String("category", "VULN", "κατηγορία (VULN, PRIVESC, AD_ABUSE, MISCONFIG)")
-	severity := fs.String("severity", "info", "κρισιμότητα (info, low, medium, high, critical)")
-	details := fs.String("d", "", "αναλυτική περιγραφή / business logic σημείωση")
+	target := fs.String("target", "", "target (IP, domain, node ID, or canonical_key)")
+	title := fs.String("title", "", "finding or observation title")
+	category := fs.String("category", "VULN", "category (VULN, PRIVESC, AD_ABUSE, MISCONFIG)")
+	severity := fs.String("severity", "info", "severity (info, low, medium, high, critical)")
+	details := fs.String("d", "", "detailed description / business logic note")
 	if err := fs.Parse(reorderFlagsFirst(args)); err != nil {
 		return err
 	}
 	effTarget := TargetOrEnv(*target)
 	if effTarget == "" || strings.TrimSpace(*title) == "" {
-		return errors.New("χρήση: rakos note [--target <ip_ή_$TARGET>] --title \"<τίτλος>\" [--category VULN|PRIVESC|AD_ABUSE] [--severity high] [-d \"λεπτομέρειες\"]")
+		return errors.New("usage: rakos note [--target <ip_or_$TARGET>] --title \"<title>\" [--category VULN|PRIVESC|AD_ABUSE] [--severity high] [-d \"details\"]")
 	}
 
 	st, eng, err := openEngine(dbPath)
@@ -646,13 +667,13 @@ func (a *App) cmdNote(ctx context.Context, dbPath string, args []string) error {
 	if fNode != nil {
 		fID = fNode.ID
 	}
-	fmt.Fprintf(a.Out, "Προστέθηκε χειροκίνητο εύρημα/σημείωση %s [VERIFIED] στον στόχο %s\n", fID, targetKey)
+	fmt.Fprintf(a.Out, "Added manual finding/note %s [VERIFIED] on target %s\n", fID, targetKey)
 	return nil
 }
 
 func (a *App) cmdHostAction(ctx context.Context, dbPath string, args []string) error {
 	if len(args) == 0 {
-		return errors.New("χρήση: rakos host <set-access|merge> ...")
+		return errors.New("usage: rakos host <set-access|merge> ...")
 	}
 	st, eng, err := openEngine(dbPath)
 	if err != nil {
@@ -671,17 +692,17 @@ func (a *App) cmdHostAction(ctx context.Context, dbPath string, args []string) e
 			level = args[1]
 		}
 		if hostRef == "" || level == "" {
-			return errors.New("χρήση: rakos host set-access [<ip_ή_$TARGET>] <NONE|USER_SHELL|LOCAL_ADMIN|SYSTEM_ROOT>")
+			return errors.New("usage: rakos host set-access [<ip_or_$TARGET>] <NONE|USER_SHELL|LOCAL_ADMIN|SYSTEM_ROOT>")
 		}
 		if err := eng.SetHostAccessLevel(ctx, hostRef, level); err != nil {
 			return err
 		}
-		fmt.Fprintf(a.Out, "Το access_level του %s ορίστηκε σε %s\n", hostRef, strings.ToUpper(level))
+		fmt.Fprintf(a.Out, "Set access_level of %s to %s\n", hostRef, strings.ToUpper(level))
 		return nil
 
 	case "merge":
 		if len(args) < 3 {
-			return errors.New("χρήση: rakos host merge <κύρια_ip> <δευτερεύουσα_ip>")
+			return errors.New("usage: rakos host merge <primary_ip> <secondary_ip>")
 		}
 		primKey, err := eng.ResolveTargetKey(ctx, args[1])
 		if err != nil {
@@ -694,21 +715,21 @@ func (a *App) cmdHostAction(ctx context.Context, dbPath string, args []string) e
 		if err := eng.MergeHosts(ctx, primKey, secKey); err != nil {
 			return err
 		}
-		fmt.Fprintf(a.Out, "Συγχωνεύθηκε ο κόμβος %s μέσα στον %s\n", secKey, primKey)
+		fmt.Fprintf(a.Out, "Merged node %s into %s\n", secKey, primKey)
 		return nil
 
 	default:
-		return fmt.Errorf("άγνωστη υποεντολή host %q (διαθέσιμες: set-access, merge)", args[0])
+		return fmt.Errorf("unknown host subcommand %q (available: set-access, merge)", args[0])
 	}
 }
 
 func (a *App) cmdTrace(ctx context.Context, dbPath string, args []string) error {
 	fs := flag.NewFlagSet("trace", flag.ContinueOnError)
 	fs.SetOutput(a.Err)
-	hops := fs.Int("hops", 2, "μέγιστο βάθος ακμών (1-5)")
-	maxNodes := fs.Int("max-nodes", 40, "ανώτατο όριο κόμβων (token budget)")
-	exposeSecrets := fs.Bool("expose-secrets", false, "εμφάνιση καθαρών τιμών secret αντί [REDACTED]")
-	asJSON := fs.Bool("json", false, "έξοδος σε μορφή JSON")
+	hops := fs.Int("hops", 2, "maximum edge hop depth (1-5)")
+	maxNodes := fs.Int("max-nodes", 40, "maximum number of nodes (token budget)")
+	exposeSecrets := fs.Bool("expose-secrets", false, "expose plaintext secret values instead of [REDACTED]")
+	asJSON := fs.Bool("json", false, "output in JSON format")
 	if err := fs.Parse(reorderFlagsFirst(args)); err != nil {
 		return err
 	}
@@ -719,7 +740,7 @@ func (a *App) cmdTrace(ctx context.Context, dbPath string, args []string) error 
 		rawTarget = TargetOrEnv("")
 	}
 	if rawTarget == "" {
-		return errors.New("χρήση: rakos trace [<ip_ή_$TARGET>] [--hops 2] [--max-nodes 40] [--json]")
+		return errors.New("usage: rakos trace [<ip_or_$TARGET>] [--hops 2] [--max-nodes 40] [--json]")
 	}
 
 	st, eng, err := openEngine(dbPath)
@@ -742,7 +763,7 @@ func (a *App) cmdTrace(ctx context.Context, dbPath string, args []string) error 
 		return writeJSON(a.Out, sub)
 	}
 
-	fmt.Fprintf(a.Out, "=== Υπογράφημα για %s (root: %s, κόμβοι: %d, ακμές: %d) ===\n",
+	fmt.Fprintf(a.Out, "=== Subgraph for %s (root: %s, nodes: %d, edges: %d) ===\n",
 		rootKey, sub.RootID, len(sub.Nodes), len(sub.Edges))
 	tw := tabwriter.NewWriter(a.Out, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "HOP\tSCORE\tTYPE\tID\tLABEL")
@@ -752,7 +773,7 @@ func (a *App) cmdTrace(ctx context.Context, dbPath string, args []string) error 
 	_ = tw.Flush()
 
 	if len(sub.OmittedSummary) > 0 {
-		fmt.Fprintln(a.Out, "\nΠαραλείφθηκαν λόγω Token Budget (omitted_summary):")
+		fmt.Fprintln(a.Out, "\nOmitted due to Token Budget (omitted_summary):")
 		for _, k := range sortedKeys(sub.OmittedSummary) {
 			fmt.Fprintf(a.Out, "  - %s: %d\n", k, sub.OmittedSummary[k])
 		}
@@ -795,32 +816,10 @@ func ensureTargetExistsOrBuild(
 		})
 		return resolvedKey, nil
 	}
-	return "", fmt.Errorf("ο στόχος %q δεν βρέθηκε στη βάση", rawRef)
+	return "", fmt.Errorf("target %q not found in database", rawRef)
 }
 
-func ensureArtifactOrNode(
-	ctx context.Context,
-	st *store.Store,
-	eng *engine.Engine,
-	mut *model.GraphMutation,
-	rawRef string,
-) (string, error) {
-	if resolved, err := eng.ResolveTargetKey(ctx, rawRef); err == nil {
-		if _, gErr := st.GetNodeByCanonicalKey(ctx, resolved); gErr == nil {
-			return resolved, nil
-		}
-	}
-	artKey := canon.ArtifactKey(rawRef)
-	mut.Nodes = append(mut.Nodes, model.NodeInput{
-		Type:         model.NodeArtifact,
-		CanonicalKey: artKey,
-		Label:        rawRef,
-		Properties:   map[string]any{"source": rawRef},
-	})
-	return artKey, nil
-}
-
-// reorderFlagsFirst επιτρέπει flags μετά τα positional ορίσματα (π.χ. `rakos verify find_123 -m "ok"`).
+// reorderFlagsFirst allows flags to appear after positional arguments (e.g., `rakos verify find_123 -m "ok"`).
 func reorderFlagsFirst(args []string) []string {
 	var flagsPart []string
 	var posPart []string
@@ -828,7 +827,7 @@ func reorderFlagsFirst(args []string) []string {
 		a := args[i]
 		if strings.HasPrefix(a, "-") {
 			flagsPart = append(flagsPart, a)
-			// Αν δεν περιέχει '=' και δεν είναι γνωστό boolean flag, παίρνει την επόμενη τιμή.
+			// If the flag does not contain '=' and is not a known boolean flag, consume the next argument as its value.
 			if !strings.Contains(a, "=") && !isBooleanFlag(a) && i+1 < len(args) {
 				flagsPart = append(flagsPart, args[i+1])
 				i++
@@ -854,10 +853,10 @@ func isBooleanFlag(f string) bool {
 func (a *App) cmdExport(ctx context.Context, dbPath string, args []string) error {
 	fs := flag.NewFlagSet("export", flag.ContinueOnError)
 	fs.SetOutput(a.Err)
-	outPath := fs.String("o", "", "αρχείο εξόδου Markdown (π.χ. report.md — αν παραλειφθεί, γράφει στο stdout)")
-	title := fs.String("title", "", "προσαρμοσμένος τίτλος αναφοράς")
-	verifiedOnly := fs.Bool("verified-only", false, "εξαγωγή μόνο των VERIFIED ευρημάτων")
-	includeRawSecrets := fs.Bool("include-raw-secrets", false, "συμπερίληψη καθαρών τιμών passwords/hashes αντί [REDACTED]")
+	outPath := fs.String("o", "", "output Markdown file path (e.g. report.md — defaults to stdout if omitted)")
+	title := fs.String("title", "", "custom report title")
+	verifiedOnly := fs.Bool("verified-only", false, "export only VERIFIED findings")
+	includeRawSecrets := fs.Bool("include-raw-secrets", false, "include plaintext passwords/hashes instead of [REDACTED]")
 	if err := fs.Parse(reorderFlagsFirst(args)); err != nil {
 		return err
 	}
@@ -879,9 +878,9 @@ func (a *App) cmdExport(ctx context.Context, dbPath string, args []string) error
 
 	if strings.TrimSpace(*outPath) != "" {
 		if err := os.WriteFile(*outPath, []byte(md), 0o644); err != nil {
-			return fmt.Errorf("εγγραφή αρχείου αναφοράς %s: %w", *outPath, err)
+			return fmt.Errorf("write report file %s: %w", *outPath, err)
 		}
-		fmt.Fprintf(a.Out, "Εξήχθη επιτυχώς η αναφορά Markdown στο %s (%d bytes)\n", *outPath, len(md))
+		fmt.Fprintf(a.Out, "Exported Markdown report to %s (%d bytes)\n", *outPath, len(md))
 		return nil
 	}
 
@@ -892,7 +891,7 @@ func (a *App) cmdExport(ctx context.Context, dbPath string, args []string) error
 func (a *App) cmdMCP(ctx context.Context, dbPath string, args []string) error {
 	fs := flag.NewFlagSet("mcp", flag.ContinueOnError)
 	fs.SetOutput(a.Err)
-	includeRawSecrets := fs.Bool("include-raw-secrets", false, "αποστολή καθαρών secrets στο MCP (μόνο για 100% τοπικά LLMs π.χ. Ollama)")
+	includeRawSecrets := fs.Bool("include-raw-secrets", false, "expose plaintext secrets over MCP (only for 100% local LLMs such as Ollama)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -939,35 +938,41 @@ func minInt(a, b int) int {
 }
 
 func (a *App) printUsage() {
-	fmt.Fprintln(a.Out, `Rakos — Local Graph-Based State & Context Engine (v0.6.0)
+	raw := `Rakos — Local Graph-Based State & Context Engine (v0.7.0)
 
-Χρήση:
-  rakos [--db engagement.db] <εντολή> [επιλογές]
+Usage:
+  rakos [--db engagement.db] <command> [options]
 
-Tier 1 — Αυτόματη Εισαγωγή, AI Server & Προαιρετικό Graph UI:
-  init [dir] [--agy]             Δημιουργία φακέλων engagement, βάσης & (προαιρετικά) Agy Skill
-  ingest <file_or_dir>           Εισαγωγή δομημένων αρχείων (nmap, ffuf, nuclei, netexec, certipy, potfile)
-  import-nxc <db> [--subnet C]   Ασφαλής read-only εισαγωγή από NetExec SQLite DB με φίλτρο scope
-  watch [dir] [--ui]             Παθητική παρακολούθηση φακέλου (προαιρετικά --ui για παράλληλο Graph UI)
-  ui [--port 8484] [--open]      Προαιρετική οπτική προβολή γραφήματος (127.0.0.1, Query-First 4 Lenses)
-  mcp [--include-raw-secrets]    Εκκίνηση του MCP Server (JSON-RPC 2.0 over stdio για agy / Ollama)
+Workspace, Shell Integration & Updates:
+  init [dir] [--agy]             Initialize target folders, notes.md, engagement.db & Agy Skill
+  shell [zsh|bash|powershell]    Emit shell hook for mktarget / settarget / lstargets / cltarget
+  target <mk|set|list|dirs>      Path-aware workspace management & recursive lookup in ~/Targets
+  update [--check] [--release]   Upgrade Rakos automatically to the latest GitHub release or main
 
-Tier 2 — Micro-CLI (Γρήγορες 1-line Καταχωρίσεις Loot & Pivoting):
-  add identity --user U          Καταχώριση χρήστη/SPN χωρίς κωδικό (--scope, --spn, --source)
-  add secret --type T --value V  Καταχώριση secret/hash/@file (--user, --auth-to, --failed-on, --leaked-from)
-  add access --host IP --level L Καταχώριση shell/πρόσβασης (USER_SHELL, LOCAL_ADMIN, SYSTEM_ROOT, --via)
-  add pivot --subnet C --via IP  Καταχώριση διαδρομής pivot (--tool ligolo-ng, --interface, --proxy)
-  add local-port --host IP ...   Καταχώριση εσωτερικής πόρτας 127.0.0.1 (LOCAL_ONLY)
+Tier 1 — Passive Ingestion, AI Server & Optional Graph UI:
+  ingest <file_or_dir>           Ingest structured outputs (nmap, ffuf, nuclei, netexec, certipy, potfile)
+  import-nxc <db> [--subnet C]   Safely import (read-only) from a NetExec SQLite DB with scope filtering
+  watch [dir] [--ui]             Passively watch directory (optionally pass --ui for local Graph UI)
+  ui [--port 8484] [--open]      Launch optional visual Graph UI (127.0.0.1, Query-First 4 Lenses)
+  mcp [--include-raw-secrets]    Start MCP server (JSON-RPC 2.0 over stdio for agy / Ollama)
 
-Tier 3 — Raw Artifacts & Προαγωγή σε Ευρήματα:
-  attach <file> --target IP      Επισύναψη raw αρχείου (linpeas, winpeas, .kdbx, flag) με SHA-256
-  promote <artifact> --title T   Προαγωγή artifact σε εύρημα (PRIVESC, AD_ABUSE) με μεταφορά provenance
+Tier 2 — Micro-CLI (Fast One-Line Loot & Pivot Mutations):
+  add identity --user U          Record user/SPN without a secret (--scope, --spn, --source)
+  add secret --type T --value V  Record secret/hash/@file (--user, --auth-to, --failed-on, --leaked-from)
+  add access --host IP --level L Record shell/access level (USER_SHELL, LOCAL_ADMIN, SYSTEM_ROOT, --via)
+  add pivot --subnet C --via IP  Record pivot route (--tool ligolo-ng, --interface, --proxy)
+  add local-port --host IP ...   Record internal 127.0.0.1 listener (LOCAL_ONLY)
 
-Ερωτήματα, Triage & Αναφορά:
-  status / hosts / pivots        Επισκόπηση γραφήματος, συστημάτων και ενεργών διαδρομών pivot
-  findings [--status S]          Λίστα ευρημάτων με Category (VULN, PRIVESC, AD_ABUSE, MISCONFIG)
-  creds / gaps / trace <target>  Λίστα ταυτοτήτων/secrets, ευκαιριών pivot και cycle-safe υπογραφήματος
-  verify / fp / oos <id>         Κλείδωμα ευρήματος στη Βαθμίδα 3 του State Precedence Lattice
-  note / host <set-access|merge> Χειροκίνητες σημειώσεις και διαχείριση dual-homed hosts
-  export [-o report.md]          Εξαγωγή αναφοράς Markdown με SHA-256 provenance (--verified-only)`)
+Tier 3 — Raw Artifacts & Finding Promotion:
+  attach <file> --target IP      Attach raw file (linpeas, winpeas, .kdbx, flag) with SHA-256 hash
+  promote <artifact> --title T   Promote artifact to VERIFIED finding (PRIVESC, AD_ABUSE) with provenance
+
+Queries, Triage & Reporting:
+  status / hosts / pivots        View graph summary, host inventory, and active pivot routes
+  findings [--status S]          List findings with category (VULN, PRIVESC, AD_ABUSE, MISCONFIG)
+  creds / gaps / trace <target>  List identities/secrets, pivot opportunities, and cycle-safe subgraph
+  verify / fp / oos <id>         Lock finding status at Tier 3 of the State Precedence Lattice
+  note / host <set-access|merge> Record manual observations and manage dual-homed hosts
+  export [-o report.md]          Export Markdown report with SHA-256 provenance (--verified-only)`
+	fmt.Fprintln(a.Out, ColorizeHelpText(raw, a.useColor))
 }

@@ -1,7 +1,7 @@
 <div align="center">
   <img src="assets/rakos.png" width="128" height="128" alt="Rakos Logo" />
   <h1>Rakos</h1>
-  <p><strong>Local-First Graph State &amp; Context Engine για Pentesting &amp; Security Assessments</strong></p>
+  <p><strong>Local-First Graph State &amp; Context Engine for Pentesting &amp; Security Assessments</strong></p>
   <p>
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-2563eb.svg" alt="MIT License" /></a>
     <img src="https://img.shields.io/badge/Go-Pure%20Static%20(CGO__ENABLED%3D0)-00ADD8.svg" alt="Pure Go" />
@@ -11,35 +11,35 @@
 
 ---
 
-## Η Φιλοσοφία του «Ρακοσυλλέκτη» (Γιατί `Rakos`;)
+## The Ragpicker Philosophy (Why `Rakos`?)
 
-Σε κάθε pentest, εργαστήριο ή CTF, δεκάδες εργαλεία αφήνουν πίσω τους ένα βουνό από σκόρπια «κουρέλια» πληροφορίας: XML από scans, ξεχασμένα JSON, μισο-σπασμένα hashes σε potfiles, credentials μέσα σε logs και πρόχειρες σημειώσεις.
+During any penetration test, red team engagement, or lab, dozens of tools leave behind a mountain of scattered scraps: Nmap XMLs, forgotten JSON fuzzing outputs, half-cracked hashes in potfiles, credentials buried in logs, and quick terminal notes.
 
-Όπως ακριβώς ο **ρακοσυλλέκτης** γυρνάει με το καρότσι του, μαζεύει ό,τι άλλοι προσπερνούν, ξεδιαλέγει τη σαβούρα και κρατάει ό,τι έχει πραγματική αξία — έτσι και το **Rakos** μαζεύει αθόρυβα κάθε σκόρπιο εύρημα από τον φάκελο του στόχου σου και το ενώνει σε ένα καθαρό, τοπικό γράφημα επίθεσης (`engagement.db`), έτοιμο για σένα και τους AI Agents σου.
+Named after *rakos* (a scrap/rag) and the **ragpicker** who pushes his cart collecting what others overlook, sorting out the noise, and keeping only what holds real value — **Rakos** quietly gathers every scattered artifact across your target workspace and links it into a clean, portable, local attack graph (`engagement.db`), ready for both human analysts and AI agents.
 
-## Γιατί είναι Χρήσιμο
-* **Τέλος στις χαμένες πληροφορίες:** Συσχετίζει αυτόματα hosts, VHosts, εσωτερικά subnets, credentials, hashes και ευρήματα σε ένα ενιαίο φορητό αρχείο SQLite ανά στόχο.
-* **Μηδέν τριβή & μηδέν ψευδαισθήσεις (Hallucinations):** Δεν χρησιμοποιεί εύθραυστα `stdin` pipes ούτε LLM για το parsing. Διαβάζει ντετερμινιστικά τα αρχεία εξόδου των εργαλείων σου.
-* **Προστασία Ανθρώπινης Ανάλυσης (State Lattice):** Ό,τι μαρκάρεις ως `VERIFIED`, `FALSE_POSITIVE` ή `OUT_OF_SCOPE` δεν ακυρώνεται ποτέ από επαναληπτικά scans.
-* **Έτοιμο για AI (`MCP`) & Οπτική Ανάλυση (`UI`):** Εκθέτει συμπιεσμένο context μέσω MCP (με αυτόματη απόκρυψη κωδικών `[REDACTED]`) και προαιρετικό offline Graph UI τύπου BloodHound.
+## Why Use Rakos?
+* **Zero Lost Context:** Automatically correlates hosts, VHosts, internal subnets, credentials, hashes, and findings inside a single portable SQLite file per target.
+* **Zero Friction & Zero Hallucinations:** No fragile `stdin` pipes and no LLM-based output parsing. Rakos deterministically parses your native tool output files.
+* **Analyst Triage Protection (State Lattice):** Anything you mark as `VERIFIED`, `FALSE_POSITIVE`, or `OUT_OF_SCOPE` is locked at the top of the state lattice and never overwritten by repeat scans.
+* **AI-Ready (`MCP`) & Visual (`Graph UI`):** Exposes token-budgeted context over MCP (with `[REDACTED]` secret protection by default) alongside an optional, 100% offline BloodHound-style Graph Explorer.
 
 ---
 
-## Μεθοδολογία (3-Tier Ingestion)
+## Methodology (3-Tier Ingestion)
 
-| Επίπεδο | Τι Καλύπτει | Πώς Λειτουργεί |
+| Tier | What It Covers | How It Works |
 | :--- | :--- | :--- |
-| **Tier 1: Auto-Ingest** | `Nmap` (`-oA`/`-oX`), `ffuf` (`-of json`), `Nuclei` (`-jsonl`), `NetExec` (`--log` & scoped SQLite DB), `Certipy` (`-json`), `Hashcat` (`.potfile`) | Παθητική παρακολούθηση φακέλου (`rakos watch`) ή `rakos ingest`. Το `.potfile` αναβαθμίζει αυτόματα υπάρχοντα hashes σε `[CRACKED]`. |
-| **Tier 2: Micro-CLI** | Usernames, cleartext secrets, SSH keys, shells, `127.0.0.1` ports, Ligolo/SOCKS pivots | Γρήγορες εντολές μιας γραμμής (`rakos add identity / secret / access / pivot / local-port`). |
-| **Tier 3: Artifacts** | LinPEAS, WinPEAS, `.kdbx`, configs, flags | Επισύναψη με SHA-256 (`rakos attach`) και προαγωγή μόνο των πραγματικών ευρημάτων (`rakos promote`) με διατήρηση provenance. |
+| **Tier 1: Auto-Ingest** | `Nmap` (`-oA`/`-oX`), `ffuf` (`-of json`), `Nuclei` (`-jsonl`), `NetExec` (`--log` & scoped SQLite DB), `Certipy` (`-json`), `Hashcat` (`.potfile`) | Passive directory watching (`rakos watch`) or manual `rakos ingest`. `.potfile` entries automatically upgrade matching hashes to `[CRACKED]`. |
+| **Tier 2: Micro-CLI** | Usernames, cleartext secrets, SSH keys, shells, `127.0.0.1` ports, Ligolo/SOCKS pivots | Fast one-liners (`rakos add identity / secret / access / pivot / local-port`). |
+| **Tier 3: Artifacts** | LinPEAS, WinPEAS, `.kdbx`, configs, flags | SHA-256 attachment (`rakos attach`) and selective promotion (`rakos promote`) preserving full evidence provenance. |
 
 ---
 
-## Εγκατάσταση
+## Installation
 
-Το Rakos είναι γραμμένο σε **Pure Go (`CGO_ENABLED=0`)** — όλα τα requirements κατεβαίνουν και ενσωματώνονται αυτόματα σε ένα μόνο εκτελέσιμο χωρίς ανάγκη για `gcc` ή εξωτερική SQLite.
+Rakos is written in **Pure Go (`CGO_ENABLED=0`)** — all dependencies are fetched and compiled into a single static binary automatically without requiring `gcc` or external SQLite libraries.
 
-**Kali Linux / Debian / Ubuntu** *(εγκαθιστά αυτόματα το `rakos`, το `man rakos` και το εικονίδιο στο Kali Menu)*:
+**Kali Linux / Debian / Ubuntu** *(installs `rakos`, `man rakos`, the Kali Menu icon, and out-of-the-box `mktarget` / `settarget` shell hooks)*:
 ```bash
 git clone https://github.com/Kontses/rakos.git
 cd rakos
@@ -55,61 +55,71 @@ powershell -ExecutionPolicy Bypass -File .\scripts\install.ps1
 
 ---
 
-## Τρόπος Λειτουργίας (Βασική Ροή)
+## Workflow (Out-Of-The-Box)
+
+Open a new terminal after installation to immediately use the path-aware `mktarget`, `settarget`, and `lstargets` functions (powered by `eval "$(rakos shell zsh)"`):
 
 ```bash
-# 1. Δημιουργία φακέλων στόχου (recon/, exploits/, loot/, evidence/) & εκκίνηση παρακολούθησης
-rakos init ./10.10.10.5 --agy
-cd ./10.10.10.5
-rakos watch .
+# 1. Create a target workspace in ANY folder/category under ~/Targets (supports <TAB> completion!)
+mktarget 10.10.10.5                 # -> ~/Targets/10.10.10.5
+mktarget Clients/Acme/Web01         # -> ~/Targets/Clients/Acme/Web01 ($TARGET="Web01")
+# (or `cd ~/Targets/Any_Category` first and run `mktarget Web01`!)
 
-# 2. Εκτέλεση εργαλείων κανονικά (σε άλλο τερματικό)
+# 2. Start passive watching (in a split pane) & run your tools as usual
+rakos watch .
 nmap -sC -sV -oA recon/initial 10.10.10.5
 ffuf -u http://10.10.10.5/FUZZ -w common.txt -of json -o recon/ffuf.json
 nxc smb 10.10.10.5 -u jdoe -p 'Pass!' --shares --log recon/nxc.log
 
-# 3. Έλεγχος κενών κάλυψης, pivots ή άνοιγμα του προαιρετικού Graph UI
+# 3. Jump to any existing target instantly (even 3-5 subdirectories deep!)
+settarget Web01
+lstargets
+
+# 4. Inspect coverage gaps, launch the optional Graph UI & export a SHA-256 provenance report
 rakos gaps
 rakos ui --open
-
-# 4. Εξαγωγή τελικής αναφοράς Markdown με SHA-256 provenance
 rakos export -o report.md
 ```
 
-> **Συνεργασία με `~/Targets` & `$TARGET`:** Αν βρίσκεσαι σε υποφάκελο (π.χ. `exploits/`), το `rakos` εντοπίζει αυτόματα τη γονική `engagement.db`, ενώ αν έχεις ενεργό `$TARGET` στο shell σου δεν χρειάζεται να γράφεις `--target` / `--host`.
+> **Dynamic Path Resolution:** Rakos never locks you into fixed folder names — `~/Targets` (or `$RAKOS_TARGETS_DIR`) is the only root, and you freely organize subdirectories however you prefer (`mktarget Category/Subfolder/Target` or after `cd`).
 >
-> **Σύνδεση με AI Agent (`agy`):** Δήλωσε μία φορά το `{"mcpServers": {"rakos": {"command": "rakos", "args": ["mcp"]}}}` στο `~/.gemini/config/mcp_config.json`.
+> **1-Command Self-Update:** Run `rakos update` from anywhere to upgrade Rakos to the latest GitHub version.
+>
+> **AI Agent Integration (`agy` / MCP):** Register `{"mcpServers": {"rakos": {"command": "rakos", "args": ["mcp"]}}}` in `~/.gemini/config/mcp_config.json`.
 
 ---
 
-## Εντολές CLI & Βοήθεια
+## CLI Reference & Help
 
-Για αναλυτικές επιλογές τρέξε `rakos --help`, `rakos <εντολή> --help` ή `man rakos` (σε Linux).
+Run `rakos --help`, `rakos <command> --help`, or `man rakos` (on Linux) for detailed flags.
 
-| Εντολή | Περιγραφή |
+| Command | Description |
 | :--- | :--- |
-| `rakos init [dir] [--agy]` | Δημιουργία φακέλων στόχου, `engagement.db` και προαιρετικά του AI Skill. |
-| `rakos watch [dir] [--ui]` | Αυτόματη παρακολούθηση και εισαγωγή νέων αρχείων εξόδου. |
-| `rakos ingest <path>` | Χειροκίνητη εισαγωγή αρχείου ή ολόκληρου φακέλου. |
-| `rakos import-nxc <db> [--subnet C]` | Ασφαλής read-only εισαγωγή από NetExec SQLite DB εντός scope. |
-| `rakos status` / `hosts` / `pivots` | Σύνοψη γραφήματος, λίστα συστημάτων και ενεργών διαδρομών pivot. |
-| `rakos creds` / `findings` / `gaps` | Προβολή διαπιστευτηρίων, ευρημάτων και ανεξερεύνητων υπηρεσιών/pivots. |
-| `rakos trace [target]` | Εξαγωγή συμπιεσμένου υπογραφήματος γύρω από έναν στόχο. |
-| `rakos add <identity\|secret\|access\|pivot\|local-port>` | Γρήγορη καταχώριση χειροκίνητων ευρημάτων, shells και δικτυακών tunnels. |
-| `rakos attach <file>` / `promote <art>` | Επισύναψη raw αρχείου με SHA-256 και προαγωγή του σε επιβεβαιωμένο εύρημα. |
-| `rakos verify` / `fp` / `oos <id>` | Κλείδωμα ευρήματος ως `VERIFIED`, `FALSE_POSITIVE` ή `OUT_OF_SCOPE`. |
-| `rakos ui [--port 8484] [--open]` | Προαιρετικό offline Graph UI (Τοπολογία, Blast Radius, Attack Path & PNG export). |
-| `rakos mcp` | Εκκίνηση του MCP Server (JSON-RPC 2.0 over stdio). |
-| `rakos export [-o report.md]` | Παραγωγή τεχνικής αναφοράς Markdown με πλήρες μητρώο SHA-256 πειστηρίων. |
+| `rakos init [dir] [--agy]` | Create target directories, structured `notes.md`, `engagement.db`, and optional AI Skill. |
+| `rakos shell [zsh\|bash\|pwsh]` | Emit shell integration hooks (`mktarget`, `settarget`, `lstargets`, `cltarget`). |
+| `rakos target <mk\|set\|list>` | Path-aware workspace creation, recursive lookup, and target listing under `~/Targets`. |
+| `rakos update [--check]` | Self-update Rakos to the latest version from GitHub. |
+| `rakos watch [dir] [--ui]` | Passively watch directories and auto-ingest completed tool outputs. |
+| `rakos ingest <path>` | Deterministically parse and ingest a file or directory recursively. |
+| `rakos import-nxc <db> [--subnet C]` | Read-only scoped import from a NetExec SQLite database. |
+| `rakos status` / `hosts` / `pivots` | Graph summary, host inventory, and active pivot routes. |
+| `rakos creds` / `findings` / `gaps` | Credentials, categorized findings, and coverage gaps / pivot opportunities. |
+| `rakos trace [target]` | Cycle-safe, priority-scored subgraph around a target host or node. |
+| `rakos add <identity\|secret\|access\|pivot\|local-port>` | Fast manual entry for users, secrets, shells, internal ports, and tunnels. |
+| `rakos attach <file>` / `promote <art>` | Attach raw artifacts with SHA-256 and promote confirmed vectors into findings. |
+| `rakos verify` / `fp` / `oos <id>` | Lock a finding as `VERIFIED`, `FALSE_POSITIVE`, or `OUT_OF_SCOPE`. |
+| `rakos ui [--port 8484] [--open]` | Optional offline Graph UI (Topology, Blast Radius, Attack Path & PNG export). |
+| `rakos mcp` | Start the JSON-RPC 2.0 Model Context Protocol server over `stdio`. |
+| `rakos export [-o report.md]` | Generate a Markdown assessment report with a full SHA-256 evidence manifest. |
 
 ---
 
-## Open-Source & Fine-Tuning για το Σύστημά σου
+## Open-Source & Hackable Fine-Tuning
 
-Το **Rakos** διατίθεται ανοιχτά υπό την άδεια **[MIT License](LICENSE)** με καθαρά **DIY, self-hosted & local-first** φιλοσοφία (μηδέν cloud, μηδέν τηλεμετρία, μηδέν κλειδωμένα formats). Κάθε αναλυτής έχει διαφορετική ροή εργασίας, γι' αυτό η αρχιτεκτονική του είναι φτιαγμένη ώστε να κάνεις εύκολα **fine-tuning** στα μέτρα σου:
+**Rakos** is **100% Open-Source ([MIT License](LICENSE))**, DIY, self-hosted, and local-first — zero cloud dependencies, zero telemetry, and zero proprietary lock-in. Every analyst works differently, so Rakos is built to be easily fine-tuned to your own rig and methodology:
 
-* **Δομή Workspace & Shell Hooks:** Προσάρμοσε τις μεταβλητές `RAKOS_TARGETS_DIR`, `RAKOS_DB` και `$TARGET` ώστε να κουμπώνουν απευθείας στις δικές σου συναρτήσεις Zsh/Bash (π.χ. `mktarget` / `settarget` στο Kali).
-* **Custom Parsers σε Λίγες Γραμμές (`internal/parser/`):** Κάθε parser είναι μια αυτόνομη συνάρτηση Go (`bytes -> GraphMutation`), ώστε να προσθέτεις εύκολα υποστήριξη για τα δικά σου εργαλεία και scripts.
-* **Ανοιχτή Βάση SQLite & Views (`engagement.db`):** Διάβασε ή επέκτεινε απευθείας τα έτοιμα SQL Views (`v_hosts`, `v_attack_surface`, `v_pivots`), προσάρμοσε τους φακούς του Graph UI (`internal/ui/`) ή σύνδεσε το δικό σου τοπικό AI setup μέσω MCP.
+* **Workspace & Shell Customization:** Override `RAKOS_TARGETS_DIR`, `RAKOS_DB`, and `$TARGET`, or customize the shell hooks (`internal/cli/shell.go`) to match your Zsh/Bash/PowerShell prompt.
+* **Pure Go Custom Parsers (`internal/parser/`):** Every parser is an isolated pure function (`bytes -> []GraphMutation`) with zero SQL coupling — add support for your own custom recon scripts in a few lines of Go.
+* **Open SQLite Schema & Views (`engagement.db`):** Query or extend human-readable SQL views (`v_hosts`, `v_credentials`, `v_findings`, `v_pivots`), tweak the embedded Graph UI lenses (`internal/ui/`), or connect local LLMs (e.g., Ollama) via MCP.
 
-Για τις αναλυτικές τεχνικές προδιαγραφές και το σχήμα βάσης, δες το [DESIGN.md](DESIGN.md).
+See [DESIGN.md](DESIGN.md) for architecture invariants and database schema specifications.

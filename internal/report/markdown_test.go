@@ -27,25 +27,25 @@ func TestNetExecCorrelationAndMarkdownReportProvenance(t *testing.T) {
 	defer st.Close()
 	eng := engine.New(st)
 
-	// 1. Έλεγχος NetExec parser με ANSI escape codes!
+	// 1. Verify NetExec parser strips ANSI escape codes.
 	ansiLog := []byte("\x1b[1;34mSMB\x1b[0m         10.10.10.5      445    APP01            \x1b[1;32m[+]\x1b[0m corp.local\\admin_ansi:SecretAnsi!1 (Pwn3d!)\n")
 	muts, err := netexec.Parse(ansiLog, model.SourceMeta{ToolName: "netexec"})
 	if err != nil || len(muts) == 0 {
-		t.Fatalf("αποτυχία NetExec ANSI parse: %v", err)
+		t.Fatalf("NetExec ANSI parse failed: %v", err)
 	}
 
-	// 2. Μαζική εισαγωγή όλων των 4 fixtures (nmap + ffuf + nuclei + netexec).
+	// 2. Bulk ingest all 4 fixtures (nmap + ffuf + nuclei + netexec).
 	router := ingest.NewRouter(eng)
 	fixturesDir := filepath.Join("..", "..", "testdata", "fixtures")
 	reports, err := router.IngestPath(ctx, fixturesDir)
 	if err != nil {
-		t.Fatalf("IngestPath απέτυχε: %v", err)
+		t.Fatalf("IngestPath failed: %v", err)
 	}
 	if len(reports) != 4 {
-		t.Fatalf("αναμένονταν 4 αναφορές εισαγωγής (nmap, ffuf, nuclei, netexec), βρέθηκαν %d", len(reports))
+		t.Fatalf("expected 4 ingestion reports (nmap, ffuf, nuclei, netexec), got %d", len(reports))
 	}
 
-	// 3. Επαλήθευση M:N Provenance: Το εύρημα smb-signing-not-required βρέθηκε ΚΑΙ από το nmap ΚΑΙ από το netexec!
+	// 3. Verify M:N Provenance: smb-signing-not-required was discovered by BOTH nmap AND netexec.
 	findings, err := st.ListFindings(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -63,57 +63,57 @@ func TestNetExecCorrelationAndMarkdownReportProvenance(t *testing.T) {
 		}
 	}
 	if !foundDualProvenance {
-		t.Fatalf("αναμενόταν διπλό M:N provenance (nmap + netexec) για το smb-signing-not-required: %+v", findings)
+		t.Fatalf("expected dual M:N provenance (nmap + netexec) for smb-signing-not-required: %+v", findings)
 	}
 
-	// 4. Έλεγχος ότι τα credentials του NetExec (password + NTLM hash) μπήκαν κανονικά στο v_credentials & Pivot Opportunities!
+	// 4. Verify NetExec credentials (password + NTLM hash) appear in v_credentials and Pivot Opportunities.
 	creds, err := st.ListCredentials(ctx)
 	if err != nil || len(creds) != 2 {
-		t.Fatalf("αναμένονταν 2 credentials από το netexec.log (jdoe + svc_deploy), βρέθηκαν %d (err=%v)", len(creds), err)
+		t.Fatalf("expected 2 credentials from netexec.log (jdoe + svc_deploy), got %d (err=%v)", len(creds), err)
 	}
 	pivots, err := st.ListPivotOpportunities(ctx)
 	if err != nil || len(pivots) < 2 {
-		t.Fatalf("αναμένονταν pivot opportunities από τα valid NetExec creds: %+v (err=%v)", pivots, err)
+		t.Fatalf("expected pivot opportunities from valid NetExec creds: %+v (err=%v)", pivots, err)
 	}
 
-	// 5. Σήμανση ενός ευρήματος ως VERIFIED & ενός ως FALSE_POSITIVE, και εξαγωγή Markdown Report!
+	// 5. Mark a finding as VERIFIED and export Markdown report.
 	if actuatorFindingID == "" {
-		t.Fatal("δεν βρέθηκε το springboot-actuator finding")
+		t.Fatal("springboot-actuator finding not found")
 	}
-	if _, err := eng.SetStatusByID(ctx, actuatorFindingID, model.StatusVerified, "Εξήχθησαν AWS keys από /actuator/env"); err != nil {
+	if _, err := eng.SetStatusByID(ctx, actuatorFindingID, model.StatusVerified, "Extracted AWS keys from /actuator/env"); err != nil {
 		t.Fatal(err)
 	}
 
 	mdRedacted, err := report.GenerateMarkdown(ctx, st, report.Options{
-		Title:             "Τελική Αναφορά Pentest — Corp.Local",
+		Title:             "Final Pentest Report — Corp.Local",
 		VerifiedOnly:      false,
 		IncludeRawSecrets: false,
 		GeneratedAt:       time.Date(2026, 11, 29, 15, 0, 0, 0, time.UTC),
 	})
 	if err != nil {
-		t.Fatalf("GenerateMarkdown απέτυχε: %v", err)
+		t.Fatalf("GenerateMarkdown failed: %v", err)
 	}
 
-	// Έλεγχος περιεχομένου αναφοράς:
-	// - Περιέχει τίτλο, Critical εύρημα, Writable SMB Share: Finance_Docs, και SHA-256 Evidence Manifest!
-	// - ΔΕΝ περιέχει το plaintext password Summer2026!@# (είναι [REDACTED:...])!
+	// Verify report contents:
+	// - Contains custom title, Critical finding, Writable SMB Share: Finance_Docs, and SHA-256 Evidence Manifest.
+	// - Does NOT expose plaintext password Summer2026!@# (rendered as [REDACTED:...]).
 	for _, mustHave := range []string{
-		"# Τελική Αναφορά Pentest — Corp.Local",
+		"# Final Pentest Report — Corp.Local",
 		"Spring Boot Actuator Env Exposed",
 		"Writable SMB Share: Finance_Docs",
-		"Αλυσίδα Πειστηρίων (Evidence Provenance)",
-		"Παράρτημα Ιχνηλασιμότητας (Full Evidence Manifest)",
+		"Evidence Provenance Chain",
+		"Full Evidence Manifest",
 		"[REDACTED:",
 	} {
 		if !strings.Contains(mdRedacted, mustHave) {
-			t.Fatalf("λείπει το %q από το παραγόμενο Markdown:\n%s", mustHave, mdRedacted)
+			t.Fatalf("missing %q in generated Markdown:\n%s", mustHave, mdRedacted)
 		}
 	}
 	if strings.Contains(mdRedacted, "Summer2026!@#") {
-		t.Fatal("ΔΙΑΡΡΟΗ ΜΥΣΤΙΚΟΥ στο default redacted Markdown report!")
+		t.Fatal("SECRET LEAKED in default redacted Markdown report!")
 	}
 
-	// Έλεγχος VerifiedOnly = true -> επιστρέφει μόνο το 1 VERIFIED εύρημα!
+	// Verify VerifiedOnly = true returns only the single VERIFIED finding.
 	mdVerifiedOnly, err := report.GenerateMarkdown(ctx, st, report.Options{
 		VerifiedOnly: true,
 	})
@@ -121,6 +121,6 @@ func TestNetExecCorrelationAndMarkdownReportProvenance(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !strings.Contains(mdVerifiedOnly, "Spring Boot Actuator Env Exposed") || strings.Contains(mdVerifiedOnly, "Git Config Exposure") {
-		t.Fatalf("το VerifiedOnly=true δεν φίλτραρε σωστά τα DISCOVERED ευρήματα:\n%s", mdVerifiedOnly)
+		t.Fatalf("VerifiedOnly=true did not properly filter out DISCOVERED findings:\n%s", mdVerifiedOnly)
 	}
 }

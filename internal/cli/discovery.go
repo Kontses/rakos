@@ -6,12 +6,12 @@ import (
 	"strings"
 )
 
-// DiscoverDBPath επιλύει έξυπνα τη διαδρομή της engagement.db όταν δεν δόθηκε ρητά --db:
-// 1. $RAKOS_DB (αν έχει οριστεί)
-// 2. ./engagement.db στον τρέχοντα φάκελο ($PWD)
-// 3. Git-style Walk-Up στους γονικούς φακέλους (π.χ. όταν βρίσκεσαι μέσα στο recon/ ή exploits/)
-// 4. ~/Targets/$TARGET/engagement.db (αν υπάρχει ενεργό $TARGET στο Kali Zsh setup!)
-// 5. Fallback σε "engagement.db" στον τρέχοντα φάκελο.
+// DiscoverDBPath resolves the engagement.db path when --db is not explicitly provided:
+// 1. $RAKOS_DB (if set)
+// 2. ./engagement.db in the current working directory ($PWD)
+// 3. Git-style walk-up through parent directories (e.g., when inside recon/ or exploits/)
+// 4. ~/Targets/$TARGET/engagement.db (when $TARGET is set via the shell integration)
+// 5. Fallback to "engagement.db" in the current directory.
 func DiscoverDBPath(startDir string) string {
 	if envDB := strings.TrimSpace(os.Getenv("RAKOS_DB")); envDB != "" {
 		return envDB
@@ -30,7 +30,7 @@ func DiscoverDBPath(startDir string) string {
 		cleanHome = filepath.Clean(homeDir)
 	}
 
-	// 1 & 2. Έλεγχος τρέχοντος φακέλου και Walk-Up στους γονικούς φακέλους (μέχρι το $HOME ή filesystem root).
+	// 1 & 2. Check the current directory and walk up parent directories (stopping at $HOME or filesystem root).
 	if cwd != "" {
 		cur := filepath.Clean(cwd)
 		for {
@@ -38,7 +38,7 @@ func DiscoverDBPath(startDir string) string {
 			if fileExists(candidate) {
 				return candidate
 			}
-			// Δεν ανεβαίνουμε πάνω από το $HOME για να μη ψάχνουμε άσκοπα στο /home ή /.
+			// Do not walk above $HOME to avoid unnecessary lookups in /home or /.
 			if cleanHome != "" && strings.EqualFold(cur, cleanHome) {
 				break
 			}
@@ -50,22 +50,25 @@ func DiscoverDBPath(startDir string) string {
 		}
 	}
 
-	// 3. Fallback στο ~/Targets/$TARGET/engagement.db αν υπάρχει ορισμένο $TARGET.
+	// 3. Fallback to ~/Targets/$TARGET/engagement.db (or recursively inside subdirectories such as ~/Targets/HTB/Theory/$TARGET/engagement.db).
 	if targetEnv := strings.TrimSpace(os.Getenv("TARGET")); targetEnv != "" && cleanHome != "" {
-		targetsRoot := strings.TrimSpace(os.Getenv("RAKOS_TARGETS_DIR"))
-		if targetsRoot == "" {
-			targetsRoot = filepath.Join(cleanHome, "Targets")
-		}
+		targetsRoot := TargetsRootDir()
 		candidate := filepath.Join(targetsRoot, targetEnv, "engagement.db")
 		if fileExists(candidate) {
 			return candidate
+		}
+		if resolvedDir, _, err := ResolveExistingTargetPath(targetEnv, "", targetsRoot); err == nil && resolvedDir != "" {
+			nested := filepath.Join(resolvedDir, "engagement.db")
+			if fileExists(nested) {
+				return nested
+			}
 		}
 	}
 
 	return "engagement.db"
 }
 
-// TargetOrEnv επιστρέφει την explicit τιμή στόχου αν δόθηκε, αλλιώς κάνει fallback στη μεταβλητή $TARGET.
+// TargetOrEnv returns the explicit target value if provided, otherwise falls back to the $TARGET environment variable.
 func TargetOrEnv(explicit string) string {
 	if trimmed := strings.TrimSpace(explicit); trimmed != "" {
 		return trimmed

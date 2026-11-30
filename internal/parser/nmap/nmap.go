@@ -17,12 +17,12 @@ type nmapRun struct {
 }
 
 type nmapHost struct {
-	Status    nmapStatus    `xml:"status"`
-	Addresses []nmapAddress `xml:"address"`
+	Status    nmapStatus     `xml:"status"`
+	Addresses []nmapAddress  `xml:"address"`
 	Hostnames []nmapHostname `xml:"hostnames>hostname"`
-	Ports     []nmapPort    `xml:"ports>port"`
-	OSMatches []nmapOSMatch `xml:"os>osmatch"`
-	Scripts   []nmapScript  `xml:"hostscript>script"`
+	Ports     []nmapPort     `xml:"ports>port"`
+	OSMatches []nmapOSMatch  `xml:"os>osmatch"`
+	Scripts   []nmapScript   `xml:"hostscript>script"`
 }
 
 type nmapStatus struct {
@@ -41,10 +41,10 @@ type nmapHostname struct {
 }
 
 type nmapPort struct {
-	Protocol string      `xml:"protocol,attr"`
-	PortID   int         `xml:"portid,attr"`
-	State    nmapState   `xml:"state"`
-	Service  nmapService `xml:"service"`
+	Protocol string       `xml:"protocol,attr"`
+	PortID   int          `xml:"portid,attr"`
+	State    nmapState    `xml:"state"`
+	Service  nmapService  `xml:"service"`
 	Scripts  []nmapScript `xml:"script"`
 }
 
@@ -71,20 +71,20 @@ type nmapScript struct {
 	Output string `xml:"output,attr"`
 }
 
-// Parse μετατρέπει έξοδο Nmap XML (-oX) σε καθαρά GraphMutations χωρίς καμία επαφή με SQL.
+// Parse converts Nmap XML (-oX) output into pure GraphMutations without any SQL dependency.
 func Parse(raw []byte, _ model.SourceMeta) ([]model.GraphMutation, error) {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 {
-		return nil, errors.New("κενό αρχείο Nmap XML")
+		return nil, errors.New("empty Nmap XML file")
 	}
-	// Έλεγχος δομικής πληρότητας (Settling/Integrity check για μη-ολοκληρωμένα scans).
+	// Structural completeness check (settling/integrity check for in-progress scans).
 	if !bytes.Contains(trimmed, []byte("</nmaprun>")) {
-		return nil, errors.New("μη ολοκληρωμένο Nmap XML (λείπει το </nmaprun>)")
+		return nil, errors.New("incomplete Nmap XML (missing </nmaprun>)")
 	}
 
 	var run nmapRun
 	if err := xml.Unmarshal(trimmed, &run); err != nil {
-		return nil, fmt.Errorf("αποτυχία XML unmarshal: %w", err)
+		return nil, fmt.Errorf("XML unmarshal failed: %w", err)
 	}
 
 	var mut model.GraphMutation
@@ -143,7 +143,7 @@ func Parse(raw []byte, _ model.SourceMeta) ([]model.GraphMutation, error) {
 			hostProps["os"] = bestOS
 		}
 
-		// Εξαγωγή ισχυρών αναγνωριστικών από NSE scripts (π.χ. ssh-hostkey) για Union-Find merge.
+		// Extract strong machine identifiers from NSE scripts (e.g. ssh-hostkey) for Union-Find host merging.
 		for _, p := range h.Ports {
 			for _, sc := range p.Scripts {
 				if sc.ID == "ssh-hostkey" {
@@ -165,7 +165,7 @@ func Parse(raw []byte, _ model.SourceMeta) ([]model.GraphMutation, error) {
 			Aliases:      aliases,
 		})
 
-		// Hostnames -> ξεχωριστοί κόμβοι VHOST με ακμή RESOLVES_TO (προστασία Virtual Hosting).
+		// Hostnames -> separate VHOST nodes linked via RESOLVES_TO edges (preserving virtual hosting boundaries).
 		seenVHosts := make(map[string]bool)
 		for _, hn := range h.Hostnames {
 			fqdn := canon.NormalizeFQDN(hn.Name)
@@ -196,7 +196,7 @@ func Parse(raw []byte, _ model.SourceMeta) ([]model.GraphMutation, error) {
 			})
 		}
 
-		// Ανοιχτές πόρτες -> SERVICE κόμβοι & πιθανά ευρήματα από NSE scripts.
+		// Open ports -> SERVICE nodes and potential NSE script findings.
 		for _, p := range h.Ports {
 			if !strings.EqualFold(p.State.State, "open") {
 				continue
@@ -247,7 +247,7 @@ func Parse(raw []byte, _ model.SourceMeta) ([]model.GraphMutation, error) {
 				Confidence: 95,
 			})
 
-			// Έλεγχος NSE scripts πάνω στην υπηρεσία (π.χ. SMB signing disabled).
+			// Inspect port-level NSE scripts (e.g. anonymous FTP login).
 			for _, sc := range p.Scripts {
 				if fNode, fEdge, ok := findingFromPortScript(svcKey, primaryIP, p.PortID, sc); ok {
 					mut.Nodes = append(mut.Nodes, fNode)
@@ -256,7 +256,7 @@ func Parse(raw []byte, _ model.SourceMeta) ([]model.GraphMutation, error) {
 			}
 		}
 
-		// Έλεγχος host-level NSE scripts (π.χ. smb2-security-mode).
+		// Inspect host-level NSE scripts (e.g. smb2-security-mode).
 		for _, sc := range h.Scripts {
 			if fNode, fEdge, ok := findingFromHostScript(hostKey, primaryIP, sc); ok {
 				mut.Nodes = append(mut.Nodes, fNode)

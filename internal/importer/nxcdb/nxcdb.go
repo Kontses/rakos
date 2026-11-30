@@ -15,36 +15,36 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-// Filter περιορίζει την εισαγωγή από global βάσεις του NetExec (~/.nxc/workspaces/*/smb.db)
-// αποκλειστικά στο scope του τρέχοντος engagement ώστε να μη μολυνθεί η βάση με παλιά labs!
+// Filter restricts imports from global NetExec databases (~/.nxc/workspaces/*/smb.db)
+// strictly to the current engagement scope so stale lab hosts do not pollute the graph.
 type Filter struct {
 	SubnetCIDR string
 	HostIP     string
 }
 
-// ImportResult συνοψίζει τι εισήχθη από μια SQLite βάση του NetExec.
+// ImportResult summarizes the items imported from a NetExec SQLite database.
 type ImportResult struct {
-	HostsImported   int `json:"hosts_imported"`
-	UsersImported   int `json:"users_imported"`
-	SharesImported  int `json:"shares_imported"`
-	EvidenceID      string `json:"evidence_id"`
+	HostsImported  int    `json:"hosts_imported"`
+	UsersImported  int    `json:"users_imported"`
+	SharesImported int    `json:"shares_imported"`
+	EvidenceID     string `json:"evidence_id"`
 }
 
-// Import διαβάζει read-only μια βάση SQLite του NetExec (π.χ. smb.db, winrm.db, ldap.db)
-// ελέγχοντας δυναμικά ποιους πίνακες/στήλες διαθέτει η εκάστοτε έκδοση του nxc.
+// Import reads a NetExec SQLite database (e.g. smb.db, winrm.db, ldap.db) in read-only mode,
+// dynamically inspecting available tables and columns across nxc versions.
 func Import(ctx context.Context, eng *engine.Engine, nxcDBPath string, filter Filter) (ImportResult, error) {
 	var allowedNet *net.IPNet
 	if strings.TrimSpace(filter.SubnetCIDR) != "" {
 		_, parsedNet, err := net.ParseCIDR(strings.TrimSpace(filter.SubnetCIDR))
 		if err != nil {
-			return ImportResult{}, fmt.Errorf("μη έγκυρο --subnet CIDR: %w", err)
+			return ImportResult{}, fmt.Errorf("invalid --subnet CIDR: %w", err)
 		}
 		allowedNet = parsedNet
 	}
 	allowedIP := ""
 	if strings.TrimSpace(filter.HostIP) != "" {
 		if !canon.IsIPAddress(filter.HostIP) {
-			return ImportResult{}, fmt.Errorf("μη έγκυρη --host IP: %q", filter.HostIP)
+			return ImportResult{}, fmt.Errorf("invalid --host IP: %q", filter.HostIP)
 		}
 		allowedIP = canon.NormalizeHost(filter.HostIP)
 	}
@@ -55,7 +55,7 @@ func Import(ctx context.Context, eng *engine.Engine, nxcDBPath string, filter Fi
 	}
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
-		return ImportResult{}, fmt.Errorf("άνοιγμα nxc SQLite (%s): %w", nxcDBPath, err)
+		return ImportResult{}, fmt.Errorf("opening nxc SQLite (%s): %w", nxcDBPath, err)
 	}
 	defer db.Close()
 
@@ -71,7 +71,7 @@ func Import(ctx context.Context, eng *engine.Engine, nxcDBPath string, filter Fi
 
 	var res ImportResult
 
-	// 1. Ανάγνωση πίνακα hosts (αν υπάρχει).
+	// 1. Read hosts table (if present).
 	if hasTable(ctx, db, "hosts") {
 		cols := tableColumns(ctx, db, "hosts")
 		ipCol := pickCol(cols, "ip", "host")
@@ -221,12 +221,12 @@ func Import(ctx context.Context, eng *engine.Engine, nxcDBPath string, filter Fi
 		}
 	}
 
-	// 2. Ανάγνωση πίνακα users / credentials (αν υπάρχει).
+	// 2. Read users / credentials table (if present).
 	secKeyByUserDBID := make(map[int64]string)
 	identKeyByUserDBID := make(map[int64]string)
 	hasScopeFilter := allowedIP != "" || allowedNet != nil
 
-	// Αν υπάρχει φίλτρο scope, φορτώνουμε πρώτα ποια userids συνδέονται με τους επιτρεπτούς hosts (admin_relations / loggedin_relations).
+	// If a scope filter is active, preload which user IDs link to in-scope hosts (admin_relations / loggedin_relations).
 	allowedUserIDs := make(map[int64]int64) // userID -> hostID
 	for _, relTable := range []string{"admin_relations", "loggedin_relations"} {
 		if hasTable(ctx, db, relTable) {
@@ -354,7 +354,7 @@ func Import(ctx context.Context, eng *engine.Engine, nxcDBPath string, filter Fi
 		}
 	}
 
-	// Σύνδεση admin_relations όταν δεν υπήρχε hasScopeFilter (άρα δεν συνδέθηκαν ήδη παραπάνω).
+	// Link admin_relations when no scope filter was set (so they were not already linked above).
 	if !hasScopeFilter {
 		for uid, hid := range allowedUserIDs {
 			if secKey, ok := secKeyByUserDBID[uid]; ok {
@@ -372,7 +372,7 @@ func Import(ctx context.Context, eng *engine.Engine, nxcDBPath string, filter Fi
 		}
 	}
 
-	// 3. Ανάγνωση πίνακα shares (αν υπάρχει).
+	// 3. Read shares table (if present).
 	if hasTable(ctx, db, "shares") {
 		sCols := tableColumns(ctx, db, "shares")
 		nameCol := pickCol(sCols, "name")

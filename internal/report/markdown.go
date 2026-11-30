@@ -12,7 +12,7 @@ import (
 	"github.com/Kontses/rakos/internal/store"
 )
 
-// Options καθορίζει τις παραμέτρους εξαγωγής της Markdown αναφοράς.
+// Options configures the Markdown report export parameters.
 type Options struct {
 	Title             string
 	VerifiedOnly      bool
@@ -20,12 +20,12 @@ type Options struct {
 	GeneratedAt       time.Time
 }
 
-// GenerateMarkdown παράγει πλήρη, τεκμηριωμένη αναφορά ασφαλείας σε μορφή GitHub-Flavored Markdown
-// συνδέοντας κάθε εύρημα με τα ακριβή SHA-256 πειστήριά του από τον πίνακα edge_evidence.
+// GenerateMarkdown produces a complete, provenance-backed security assessment report in GitHub-Flavored Markdown,
+// linking each finding to its exact SHA-256 evidence records from the edge_evidence table.
 func GenerateMarkdown(ctx context.Context, st *store.Store, opts Options) (string, error) {
 	title := strings.TrimSpace(opts.Title)
 	if title == "" {
-		title = "Rakos — Αναφορά Αξιολόγησης Ασφαλείας (Security Assessment Report)"
+		title = "Rakos — Security Assessment Report"
 	}
 	genTime := opts.GeneratedAt
 	if genTime.IsZero() {
@@ -84,7 +84,7 @@ func GenerateMarkdown(ctx context.Context, st *store.Store, opts Options) (strin
 		activeFindings = append(activeFindings, f)
 	}
 
-	// Ταξινόμηση ευρημάτων: πρώτα κατά κρισιμότητα (Critical -> Info), μετά VERIFIED πριν από DISCOVERED, μετά αλφαβητικά.
+	// Sort findings: first by severity (Critical -> Info), then VERIFIED before DISCOVERED, then alphabetically.
 	sort.Slice(activeFindings, func(i, j int) bool {
 		ri := severityRank(activeFindings[i].Severity)
 		rj := severityRank(activeFindings[j].Severity)
@@ -101,29 +101,29 @@ func GenerateMarkdown(ctx context.Context, st *store.Store, opts Options) (strin
 
 	var buf bytes.Buffer
 
-	// 1. Τίτλος & Σύνοψη
+	// 1. Title & Summary
 	fmt.Fprintf(&buf, "# %s\n\n", title)
-	fmt.Fprintf(&buf, "- **Ημερομηνία Παραγωγής (UTC):** `%s`\n", genTime.UTC().Format(time.RFC3339))
-	fmt.Fprintf(&buf, "- **Σύνολο Κόμβων Γραφήματος:** `%d` | **Σύνολο Ακμών:** `%d` | **Αρχεία/Εγγραφές Πειστηρίων:** `%d`\n\n",
+	fmt.Fprintf(&buf, "- **Generated At (UTC):** `%s`\n", genTime.UTC().Format(time.RFC3339))
+	fmt.Fprintf(&buf, "- **Total Graph Nodes:** `%d` | **Total Edges:** `%d` | **Evidence Records:** `%d`\n\n",
 		stats.TotalNodes, stats.TotalEdges, stats.TotalEvidence)
 
-	buf.WriteString("## 1. Επιτελική Σύνοψη Ευρημάτων (Executive Summary)\n\n")
-	buf.WriteString("| Κρισιμότητα | Πλήθος |\n")
+	buf.WriteString("## 1. Executive Summary\n\n")
+	buf.WriteString("| Severity | Count |\n")
 	buf.WriteString("| :--- | :---: |\n")
 	fmt.Fprintf(&buf, "| **CRITICAL** | %d |\n", sevCounts["critical"])
 	fmt.Fprintf(&buf, "| **HIGH** | %d |\n", sevCounts["high"])
 	fmt.Fprintf(&buf, "| **MEDIUM** | %d |\n", sevCounts["medium"])
 	fmt.Fprintf(&buf, "| **LOW** | %d |\n", sevCounts["low"])
 	fmt.Fprintf(&buf, "| **INFO** | %d |\n\n", sevCounts["info"])
-	fmt.Fprintf(&buf, "> **Στατιστικά Triage:** Επαληθευμένα (`VERIFIED`): **%d** | Εξαιρεθέντα (`FALSE_POSITIVE` / `OUT_OF_SCOPE`): **%d**\n\n",
+	fmt.Fprintf(&buf, "> **Triage Statistics:** Verified (`VERIFIED`): **%d** | Excluded (`FALSE_POSITIVE` / `OUT_OF_SCOPE`): **%d**\n\n",
 		verifiedCount, triageExcludedCount)
 
-	// 2. Απογραφή Συστημάτων
-	buf.WriteString("## 2. Απογραφή Συστημάτων (Host Inventory)\n\n")
+	// 2. Host Inventory
+	buf.WriteString("## 2. Host Inventory\n\n")
 	if len(hosts) == 0 {
-		buf.WriteString("_Δεν υπάρχουν καταχωρημένοι κόμβοι HOST._\n\n")
+		buf.WriteString("_No HOST nodes recorded._\n\n")
 	} else {
-		buf.WriteString("| Host ID | Διεύθυνση IP | Λειτουργικό Σύστημα | Επίπεδο Πρόσβασης | Ανοιχτές Υπηρεσίες | Virtual Hosts (VHosts) |\n")
+		buf.WriteString("| Host ID | IP Address | Operating System | Access Level | Open Services | Virtual Hosts (VHosts) |\n")
 		buf.WriteString("| :--- | :--- | :--- | :---: | :---: | :--- |\n")
 		for _, h := range hosts {
 			fmt.Fprintf(&buf, "| `%s` | `%s` | %s | `%s` | %d | %s |\n",
@@ -133,8 +133,8 @@ func GenerateMarkdown(ctx context.Context, st *store.Store, opts Options) (strin
 	}
 
 	if len(pivots) > 0 {
-		buf.WriteString("### 2.1. Τοπολογία Εσωτερικών Υποδικτύων & Διαδρομές Pivoting\n\n")
-		buf.WriteString("| Subnet ID | Υποδίκτυο (CIDR) | Gateway Host | Εργαλείο | Interface | Proxy | Hosts εντός CIDR |\n")
+		buf.WriteString("### 2.1. Internal Subnets & Pivot Routes\n\n")
+		buf.WriteString("| Subnet ID | Subnet (CIDR) | Gateway Host | Tool | Interface | Proxy | Hosts in CIDR |\n")
 		buf.WriteString("| :--- | :--- | :--- | :--- | :--- | :--- | :---: |\n")
 		for _, p := range pivots {
 			fmt.Fprintf(&buf, "| `%s` | `%s` | `%s` | `%s` | `%s` | `%s` | %d |\n",
@@ -143,27 +143,27 @@ func GenerateMarkdown(ctx context.Context, st *store.Store, opts Options) (strin
 		buf.WriteString("\n")
 	}
 
-	// 3. Αναλυτική Παρουσίαση Ευρημάτων & Provenance
-	buf.WriteString("## 3. Αναλυτικά Ευρήματα & Ιχνηλασιμότητα Πειστηρίων\n\n")
+	// 3. Detailed Findings & Provenance
+	buf.WriteString("## 3. Detailed Findings & Evidence Provenance\n\n")
 	if len(activeFindings) == 0 {
-		buf.WriteString("_Δεν βρέθηκαν ευρήματα που να πληρούν τα κριτήρια εξαγωγής._\n\n")
+		buf.WriteString("_No findings matched the export criteria._\n\n")
 	} else {
 		for idx, f := range activeFindings {
 			catLabel := strings.ToUpper(orDash(f.Category))
 			fmt.Fprintf(&buf, "### 3.%d. [%s | %s] %s\n\n", idx+1, strings.ToUpper(normalizeSeverity(f.Severity)), catLabel, f.Title)
-			fmt.Fprintf(&buf, "- **ID Ευρήματος:** `%s` (Ακμή: `%s`)\n", f.FindingID, f.EdgeID)
-			fmt.Fprintf(&buf, "- **Κατηγορία:** `%s` | **Κατάσταση Επαλήθευσης:** `%s`\n", catLabel, f.Status)
-			fmt.Fprintf(&buf, "- **Στόχος (Target):** `%s` (%s)\n", f.TargetLabel, f.TargetType)
+			fmt.Fprintf(&buf, "- **Finding ID:** `%s` (Edge: `%s`)\n", f.FindingID, f.EdgeID)
+			fmt.Fprintf(&buf, "- **Category:** `%s` | **Verification Status:** `%s`\n", catLabel, f.Status)
+			fmt.Fprintf(&buf, "- **Target:** `%s` (%s)\n", f.TargetLabel, f.TargetType)
 			if f.MatchedAt != "" {
-				fmt.Fprintf(&buf, "- **Σημείο Εντοπισμού (Matched At):** `%s`\n", f.MatchedAt)
+				fmt.Fprintf(&buf, "- **Matched At:** `%s`\n", f.MatchedAt)
 			}
 			if f.DetectorID != "" {
-				fmt.Fprintf(&buf, "- **Αναγνωριστικό Ελέγχου (Detector/Template):** `%s`\n", f.DetectorID)
+				fmt.Fprintf(&buf, "- **Detector / Template ID:** `%s`\n", f.DetectorID)
 			}
 
 			if fNode, nErr := st.GetNodeByID(ctx, f.FindingID); nErr == nil && fNode != nil {
 				if desc, ok := fNode.Properties["description"].(string); ok && strings.TrimSpace(desc) != "" {
-					fmt.Fprintf(&buf, "\n**Τεχνικές Λεπτομέρειες / Παρατηρήσεις:**\n\n%s\n", strings.TrimSpace(desc))
+					fmt.Fprintf(&buf, "\n**Technical Details / Observations:**\n\n%s\n", strings.TrimSpace(desc))
 				}
 			}
 
@@ -172,11 +172,11 @@ func GenerateMarkdown(ctx context.Context, st *store.Store, opts Options) (strin
 				evList, _ = st.GetEvidenceByIDOrRef(ctx, f.FindingID)
 			}
 
-			buf.WriteString("\n**Αλυσίδα Πειστηρίων (Evidence Provenance):**\n\n")
+			buf.WriteString("\n**Evidence Provenance Chain:**\n\n")
 			if len(evList) == 0 {
-				buf.WriteString("_Δεν βρέθηκαν συνδεδεμένες εγγραφές evidence._\n\n")
+				buf.WriteString("_No linked evidence records found._\n\n")
 			} else {
-				buf.WriteString("| Evidence ID | Εργαλείο | Αρχείο Πηγής | SHA-256 Hash | Χρόνος Καταγραφής | Σημειώσεις |\n")
+				buf.WriteString("| Evidence ID | Tool | Source File | SHA-256 Hash | Recorded At | Notes |\n")
 				buf.WriteString("| :--- | :--- | :--- | :--- | :--- | :--- |\n")
 				for _, ev := range evList {
 					hashDisplay := orDash(ev.SHA256Hash)
@@ -195,12 +195,12 @@ func GenerateMarkdown(ctx context.Context, st *store.Store, opts Options) (strin
 		}
 	}
 
-	// 4. Πίνακας Εντοπισμένων Διαπιστευτηρίων
-	buf.WriteString("## 4. Εντοπισμένα Διαπιστευτήρια (Credentials Matrix)\n\n")
+	// 4. Discovered Credentials Matrix
+	buf.WriteString("## 4. Credentials Matrix\n\n")
 	if len(creds) == 0 {
-		buf.WriteString("_Δεν έχουν καταχωρηθεί διαπιστευτήρια._\n\n")
+		buf.WriteString("_No credentials recorded._\n\n")
 	} else {
-		buf.WriteString("| Cred/Secret ID | Scope / Domain | Username | Τύπος | Τιμή Μυστικού | Επιβεβαιωμένοι Στόχοι | Αποτυχημένοι Στόχοι | Πηγή Διαρροής |\n")
+		buf.WriteString("| Cred/Secret ID | Scope / Domain | Username | Type | Secret Value | Authenticated Targets | Failed Targets | Leaked From |\n")
 		buf.WriteString("| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |\n")
 		for _, c := range creds {
 			secretOut := "-"
@@ -217,12 +217,12 @@ func GenerateMarkdown(ctx context.Context, st *store.Store, opts Options) (strin
 		buf.WriteString("\n")
 	}
 
-	// 5. Παράρτημα Πλήρους Μητρώου Πειστηρίων (Πλήρη SHA-256 Hashes)
-	buf.WriteString("## 5. Παράρτημα Ιχνηλασιμότητας (Full Evidence Manifest)\n\n")
+	// 5. Full Evidence Manifest Appendix (Complete SHA-256 Hashes)
+	buf.WriteString("## 5. Full Evidence Manifest\n\n")
 	if len(allEvidence) == 0 {
-		buf.WriteString("_Κανένα καταγεγραμμένο πειστήριο._\n")
+		buf.WriteString("_No evidence recorded._\n")
 	} else {
-		buf.WriteString("| Evidence ID | Εργαλείο | Διαδρομή Αρχείου | Πλήρες SHA-256 Hash | Χρόνος Εισαγωγής |\n")
+		buf.WriteString("| Evidence ID | Tool | File Path | Full SHA-256 Hash | Ingested At |\n")
 		buf.WriteString("| :--- | :--- | :--- | :--- | :--- |\n")
 		for _, ev := range allEvidence {
 			fullHash := "-"

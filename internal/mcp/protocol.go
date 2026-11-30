@@ -26,7 +26,7 @@ const (
 	framingContentLength
 )
 
-// rpcRequest αναπαριστά εισερχόμενο μήνυμα JSON-RPC 2.0.
+// rpcRequest represents an incoming JSON-RPC 2.0 message.
 type rpcRequest struct {
 	JSONRPC string          `json:"jsonrpc"`
 	ID      json.RawMessage `json:"id,omitempty"`
@@ -34,7 +34,7 @@ type rpcRequest struct {
 	Params  json.RawMessage `json:"params,omitempty"`
 }
 
-// rpcResponse αναπαριστά εξερχόμενη απάντηση JSON-RPC 2.0.
+// rpcResponse represents an outgoing JSON-RPC 2.0 response.
 type rpcResponse struct {
 	JSONRPC string          `json:"jsonrpc"`
 	ID      json.RawMessage `json:"id"`
@@ -47,38 +47,38 @@ type rpcError struct {
 	Message string `json:"message"`
 }
 
-// ToolDefinition περιγράφει ένα εργαλείο MCP κατά το tools/list.
+// ToolDefinition describes an MCP tool returned by tools/list.
 type ToolDefinition struct {
 	Name        string         `json:"name"`
 	Description string         `json:"description"`
 	InputSchema map[string]any `json:"inputSchema"`
 }
 
-// ToolContent είναι το μπλοκ περιεχομένου απάντησης ενός εργαλείου MCP.
+// ToolContent represents a content block inside an MCP tool response.
 type ToolContent struct {
 	Type string `json:"type"`
 	Text string `json:"text"`
 }
 
-// CallToolResult είναι η δομή αποτελέσματος του tools/call.
+// CallToolResult represents the result structure of tools/call.
 type CallToolResult struct {
 	Content []ToolContent `json:"content"`
 	IsError bool          `json:"isError,omitempty"`
 }
 
-// Config παραμετροποιεί τον MCP Server.
+// Config configures the MCP Server.
 type Config struct {
 	DefaultDBPath     string
 	IncludeRawSecrets bool
 }
 
-// Server υλοποιεί τον MCP JSON-RPC 2.0 Server μέσω stdio.
+// Server implements the MCP JSON-RPC 2.0 server over stdio.
 type Server struct {
 	cfg     Config
 	writeMu sync.Mutex
 }
 
-// NewServer δημιουργεί νέο Rakos MCP Server.
+// NewServer creates a new Rakos MCP Server.
 func NewServer(cfg Config) *Server {
 	if strings.TrimSpace(cfg.DefaultDBPath) == "" {
 		cfg.DefaultDBPath = "engagement.db"
@@ -86,8 +86,8 @@ func NewServer(cfg Config) *Server {
 	return &Server{cfg: cfg}
 }
 
-// Serve εξυπηρετεί αιτήματα MCP από το in και γράφει απαντήσεις στο out μέχρι EOF ή ακύρωση context.
-// Υποστηρίζει αυτόματα τόσο το standard MCP newline-delimited JSON όσο και Content-Length framing.
+// Serve handles MCP requests from in and writes responses to out until EOF or context cancellation.
+// It automatically supports both standard MCP newline-delimited JSON and Content-Length framing.
 func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	reader := bufio.NewReaderSize(in, 256*1024)
 
@@ -114,12 +114,12 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 			_ = s.writeResponse(out, mode, rpcResponse{
 				JSONRPC: "2.0",
 				ID:      json.RawMessage("null"),
-				Error:   &rpcError{Code: -32700, Message: "Μη έγκυρο JSON-RPC μήνυμα"},
+				Error:   &rpcError{Code: -32700, Message: "Invalid JSON-RPC message"},
 			})
 			continue
 		}
 
-		// Τα JSON-RPC notifications (χωρίς πεδίο id) δεν παίρνουν απάντηση.
+		// JSON-RPC notifications (messages without an id field) must not receive a response.
 		if len(req.ID) == 0 {
 			continue
 		}
@@ -184,7 +184,7 @@ func (s *Server) dispatch(ctx context.Context, req rpcRequest) rpcResponse {
 			return rpcResponse{
 				JSONRPC: "2.0",
 				ID:      req.ID,
-				Error:   &rpcError{Code: -32602, Message: "Μη έγκυρες παράμετροι tools/call"},
+				Error:   &rpcError{Code: -32602, Message: "Invalid tools/call parameters"},
 			}
 		}
 		res := s.executeTool(ctx, callParams.Name, callParams.Arguments)
@@ -212,7 +212,7 @@ func (s *Server) dispatch(ctx context.Context, req rpcRequest) rpcResponse {
 		return rpcResponse{
 			JSONRPC: "2.0",
 			ID:      req.ID,
-			Error:   &rpcError{Code: -32601, Message: fmt.Sprintf("Άγνωστη μέθοδος MCP: %s", req.Method)},
+			Error:   &rpcError{Code: -32601, Message: fmt.Sprintf("Unknown MCP method: %s", req.Method)},
 		}
 	}
 }
@@ -232,15 +232,15 @@ func readNextMessage(r *bufio.Reader) ([]byte, framingMode, error) {
 			continue
 		}
 
-		// Υποστήριξη Content-Length header αν ο client χρησιμοποιεί header framing.
+		// Support Content-Length header if the client uses header framing.
 		lower := strings.ToLower(string(trimmed))
 		if strings.HasPrefix(lower, "content-length:") {
 			valStr := strings.TrimSpace(string(trimmed)[len("content-length:"):])
 			contentLen, pErr := strconv.Atoi(valStr)
 			if pErr != nil || contentLen < 0 {
-				return nil, framingContentLength, fmt.Errorf("μη έγκυρο Content-Length: %q", valStr)
+				return nil, framingContentLength, fmt.Errorf("invalid Content-Length: %q", valStr)
 			}
-			// Κατανάλωση υπόλοιπων headers μέχρι την κενή γραμμή (\r\n).
+			// Consume any remaining headers up to the blank line (\r\n).
 			for {
 				hLine, hErr := r.ReadBytes('\n')
 				if hErr != nil {
@@ -279,7 +279,7 @@ func (s *Server) writeResponse(out io.Writer, mode framingMode, resp rpcResponse
 		return err
 	}
 
-	// Standard MCP stdio transport: ένα single-line JSON μήνυμα ανά γραμμή.
+	// Standard MCP stdio transport: one single-line JSON message per line.
 	raw = append(raw, '\n')
 	_, err = out.Write(raw)
 	return err

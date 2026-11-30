@@ -17,11 +17,11 @@
     panX: 60,
     panY: 60,
     scale: 1,
-    // Μετακίνηση καμβά (όταν σέρνεις το κενό φόντο)
+    // Canvas panning (when dragging empty background)
     isPanningCanvas: false,
     panStartX: 0,
     panStartY: 0,
-    // Ανεξάρτητη μετακίνηση μεμονωμένου κόμβου (όταν πιάνεις έναν κόμβο)
+    // Independent per-node dragging (when grabbing a node)
     draggingNodeId: null,
     nodeStartMouseX: 0,
     nodeStartMouseY: 0,
@@ -31,7 +31,7 @@
     graphBounds: { minX: 0, minY: 0, maxX: 800, maxY: 500 },
   };
 
-  // Στοιχεία DOM
+  // DOM Elements
   const topbar = document.getElementById("topbar");
   const landingView = document.getElementById("landingView");
   const workspaceView = document.getElementById("workspaceView");
@@ -55,7 +55,7 @@
   const toastEl = document.getElementById("toast");
 
   // ============================================================================
-  // Διαχείριση Θέματος (System Light / Dark + Χειροκίνητη Εναλλαγή)
+  // Theme Management (System Light / Dark + Manual Override)
   // ============================================================================
   function initTheme() {
     const saved = localStorage.getItem("rakos_theme");
@@ -79,7 +79,7 @@
   }
 
   // ============================================================================
-  // Αρχικά Μεταδεδομένα Βάσης
+  // Initial Database Metadata
   // ============================================================================
   async function loadMeta() {
     try {
@@ -87,7 +87,7 @@
       const data = await res.json();
       const totalNodes = data.stats ? data.stats.TotalNodes : 0;
       const totalEdges = data.stats ? data.stats.TotalEdges : 0;
-      let txt = `${data.db_path} • Κόμβοι: ${totalNodes} • Ακμές: ${totalEdges}`;
+      let txt = `${data.db_path} • Nodes: ${totalNodes} • Edges: ${totalEdges}`;
       if (data.target_env) {
         txt += ` • Target: ${data.target_env}`;
         metaTargetBadge.textContent = `🎯 ${data.target_env}`;
@@ -95,7 +95,7 @@
       }
       landingMetaText.textContent = txt;
     } catch (_) {
-      landingMetaText.textContent = "Σύνδεση με τοπική βάση Rakos...";
+      landingMetaText.textContent = "Connecting to local Rakos database...";
     }
   }
 
@@ -165,7 +165,7 @@
   });
 
   // ============================================================================
-  // Φόρτωση Όψεων (Lenses)
+  // Lens Loading
   // ============================================================================
   async function loadLens(lensName, params = {}, inspectAfterId = null) {
     let url = "/api/graph/topology";
@@ -181,13 +181,13 @@
       const res = await fetch(url);
       const data = await res.json();
       if (!res.ok) {
-        showToast(data.error || "Σφάλμα φόρτωσης όψης");
+        showToast(data.error || "Failed to load lens");
         return;
       }
 
       state.currentLens = data.lens || lensName;
       state.currentGraph = data;
-      // Καθαρισμός προηγούμενων χειροκίνητων θέσεων κατά την αλλαγή όψης
+      // Clear previous custom node positions when switching lenses
       state.customPositions.clear();
 
       landingView.classList.add("hidden");
@@ -210,12 +210,12 @@
         openInspector(autoInspect);
       }
     } catch (_) {
-      showToast("Αδυναμία επικοινωνίας με τον Rakos server");
+      showToast("Unable to reach Rakos server");
     }
   }
 
   // ============================================================================
-  // Ιεραρχικός SVG DAG Renderer + Ανεξάρτητο Per-Node Dragging (60fps)
+  // Hierarchical SVG DAG Renderer + Independent Per-Node Dragging (60fps)
   // ============================================================================
   function renderGraph(graph, autoFit) {
     viewportGroup.innerHTML = "";
@@ -229,7 +229,7 @@
     }
     emptyGraphNotice.classList.add("hidden");
 
-    // 1. Ομαδοποίηση κόμβων ανά Layer (0..N) για αρχική αυτόματη στοίχιση
+    // 1. Group nodes by Layer (0..N) for initial automatic layout
     const layersMap = new Map();
     nodes.forEach((n) => {
       const l = typeof n.layer === "number" ? n.layer : 0;
@@ -268,13 +268,13 @@
     const textMain = styles.getPropertyValue("--text-main").trim() || "#0f172a";
     const textSub = styles.getPropertyValue("--text-subtle").trim() || "#64748b";
 
-    // 2. Ομάδα Ακμών (ξανασχεδιάζεται δυναμικά όταν σέρνεις έναν κόμβο)
+    // 2. Edges group (dynamically re-rendered while dragging a node)
     const edgesGroup = createSVG("g");
     state.edgesGroupEl = edgesGroup;
     viewportGroup.appendChild(edgesGroup);
     renderEdgesOnly();
 
-    // 3. Σχεδίαση Κόμβων (Κάθε κόμβος σέρνεται ανεξάρτητα!)
+    // 3. Render Nodes (each node can be dragged independently)
     const nodesGroup = createSVG("g");
     state.posById.forEach((entry) => {
       const { x, y, node } = entry;
@@ -368,7 +368,7 @@
         g.appendChild(subTxt);
       }
 
-      // Έναρξη drag/click πάνω στον κόμβο (ΧΩΡΙΣ appendChild στο mousedown γιατί ακυρώνει το click στον browser!)
+      // Start drag/click on node (WITHOUT appendChild on mousedown, which would cancel browser click events)
       g.addEventListener("mousedown", (ev) => {
         if (ev.button !== 0) return;
         ev.stopPropagation();
@@ -405,7 +405,7 @@
       const dst = state.posById.get(ed.target);
       if (!src || !dst) return;
 
-      // Έξυπνη επιλογή σημείων σύνδεσης ανάλογα με τη σχετική θέση των δύο κόμβων
+      // Smart anchor selection based on relative horizontal position of the two nodes
       const srcCenterX = src.x + NODE_WIDTH / 2;
       const dstCenterX = dst.x + NODE_WIDTH / 2;
       const forward = dstCenterX >= srcCenterX;
@@ -535,7 +535,7 @@
   }
 
   // ============================================================================
-  // Μετακίνηση Καμβά (Φόντο) vs Ανεξάρτητη Μετακίνηση Κόμβου + Zoom
+  // Canvas Panning (Background) vs Independent Node Dragging + Zoom
   // ============================================================================
   function fitGraphToViewport() {
     recomputeBounds();
@@ -559,7 +559,7 @@
     viewportGroup.setAttribute("transform", `translate(${state.panX}, ${state.panY}) scale(${state.scale})`);
   }
 
-  // Όταν κάνεις mousedown στο ΚΕΝΟ ΦΟΝΤΟ -> Pan ολόκληρου του καμβά
+  // Mousedown on EMPTY BACKGROUND -> pan the entire canvas
   graphSvg.addEventListener("mousedown", (ev) => {
     if (ev.button !== 0) return;
     state.isPanningCanvas = true;
@@ -568,14 +568,14 @@
   });
 
   window.addEventListener("mousemove", (ev) => {
-    // 1. Ανεξάρτητο σύρσιμο μεμονωμένου κόμβου
+    // 1. Independent dragging of a single node
     if (state.draggingNodeId) {
       const dxScreen = ev.clientX - state.nodeStartMouseX;
       const dyScreen = ev.clientY - state.nodeStartMouseY;
       const entry = state.posById.get(state.draggingNodeId);
       if (!state.nodeDragMoved && Math.hypot(dxScreen, dyScreen) > 5) {
         state.nodeDragMoved = true;
-        // Φέρνουμε τον κόμβο μπροστά ΜΟΝΟ εφόσον ξεκίνησε πραγματικό σύρσιμο!
+        // Bring node to front ONLY once actual dragging has started
         if (entry && entry.groupEl && entry.groupEl.parentNode) {
           entry.groupEl.parentNode.appendChild(entry.groupEl);
         }
@@ -590,7 +590,7 @@
       return;
     }
 
-    // 2. Σύρσιμο φόντου καμβά
+    // 2. Dragging canvas background
     if (state.isPanningCanvas) {
       state.panX = ev.clientX - state.panStartX;
       state.panY = ev.clientY - state.panStartY;
@@ -612,7 +612,7 @@
       if (wasDragged) {
         recomputeBounds();
       } else {
-        // Καθαρό κλικ πάνω στον κόμβο -> άνοιγμα του Side-Panel Inspector!
+        // Clean click on node -> open Side-Panel Inspector
         state.selectedNodeId = clickedOrDraggedId;
         updateSelectedNodeOutlines();
         openInspector(clickedOrDraggedId);
@@ -636,7 +636,7 @@
   }, { passive: false });
 
   // ============================================================================
-  // Δεξί Side-Panel (Inspector Drawer)
+  // Right Side-Panel (Inspector Drawer)
   // ============================================================================
   async function openInspector(nodeId) {
     try {
@@ -653,14 +653,14 @@
         addQuickBtn("Host Focus", () => loadLens("host-focus", { id: d.id }, d.id));
         addQuickBtn("Attack Path", () => loadLens("attack-path", { target: d.id }, d.id));
       } else if (d.type === "IDENTITY" || d.type === "SECRET" || d.type === "CREDENTIAL") {
-        addQuickBtn("Δες Blast Radius", () => loadLens("blast-radius", { id: d.id }, d.id));
+        addQuickBtn("View Blast Radius", () => loadLens("blast-radius", { id: d.id }, d.id));
       }
 
       let html = "";
 
       const propKeys = Object.keys(d.properties || {});
       if (propKeys.length > 0) {
-        html += `<div class="insp-section"><h4>Ιδιότητες Κόμβου</h4><table class="kv-table">`;
+        html += `<div class="insp-section"><h4>Node Properties</h4><table class="kv-table">`;
         propKeys.forEach((k) => {
           const val = typeof d.properties[k] === "object" ? JSON.stringify(d.properties[k]) : String(d.properties[k]);
           html += `<tr><td>${escapeHTML(k)}</td><td>${escapeHTML(val)}</td></tr>`;
@@ -669,7 +669,7 @@
       }
 
       if (d.services && d.services.length > 0) {
-        html += `<div class="insp-section"><h4>Ανοιχτές Πόρτες &amp; Υπηρεσίες (${d.services.length})</h4>`;
+        html += `<div class="insp-section"><h4>Open Ports &amp; Services (${d.services.length})</h4>`;
         d.services.forEach((s) => {
           const prod = [s.product, s.version].filter(Boolean).join(" ");
           const locBadge = s.exposure === "LOCAL_ONLY" ? `<span class="badge-local">127.0.0.1 LOCAL</span>` : "";
@@ -701,7 +701,7 @@
       }
 
       if (d.findings && d.findings.length > 0) {
-        html += `<div class="insp-section"><h4>Συσχετισμένα Ευρήματα (${d.findings.length})</h4>`;
+        html += `<div class="insp-section"><h4>Associated Findings (${d.findings.length})</h4>`;
         d.findings.forEach((f) => {
           html += `
             <div class="mini-card">
@@ -727,7 +727,7 @@
       }
 
       if (d.relations && d.relations.length > 0) {
-        html += `<div class="insp-section"><h4>Συνδέσεις Γραφήματος (${d.relations.length})</h4>`;
+        html += `<div class="insp-section"><h4>Graph Relations (${d.relations.length})</h4>`;
         d.relations.forEach((r) => {
           html += `
             <div class="mini-card">
@@ -742,7 +742,7 @@
       }
 
       if (d.evidence && d.evidence.length > 0) {
-        html += `<div class="insp-section"><h4>Πειστήρια (Evidence Trail)</h4>`;
+        html += `<div class="insp-section"><h4>Evidence Trail</h4>`;
         d.evidence.forEach((ev) => {
           html += `
             <div class="mini-card">
@@ -771,11 +771,11 @@
   }
 
   // ============================================================================
-  // Εξαγωγή 2x HiDPI PNG απευθείας στον φάκελο evidence/ (κρατάει τις θέσεις σου!)
+  // Export 2x HiDPI PNG directly to evidence/ folder (preserving custom node positions)
   // ============================================================================
   async function saveGraphToEvidencePNG() {
     if (!state.currentGraph || !state.currentGraph.nodes || state.currentGraph.nodes.length === 0) {
-      showToast("Δεν υπάρχει ενεργό γράφημα για εξαγωγή");
+      showToast("No active graph to export");
       return;
     }
 
@@ -828,19 +828,19 @@
         });
         const out = await resp.json();
         if (resp.ok) {
-          showToast(`Αποθηκεύτηκε στο: ${out.saved_path}`);
+          showToast(`Saved to: ${out.saved_path}`);
         } else {
-          showToast(out.error || "Αποτυχία αποθήκευσης PNG");
+          showToast(out.error || "Failed to save PNG");
         }
       } catch (_) {
-        showToast("Σφάλμα αποθήκευσης PNG");
+        showToast("Error saving PNG");
       }
     };
     img.src = url;
   }
 
   // ============================================================================
-  // Βοηθητικές Συναρτήσεις & Event Listeners
+  // Helper Functions & Event Listeners
   // ============================================================================
   function createSVG(tag, attrs = {}) {
     const el = document.createElementNS("http://www.w3.org/2000/svg", tag);

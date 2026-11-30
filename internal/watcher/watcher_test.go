@@ -55,17 +55,17 @@ func TestWatcherHandlesPartialWritesAndDynamicSubdirs(t *testing.T) {
 		doneCh <- w.Run(ctx)
 	}()
 
-	// Μικρή αναμονή για να εγγραφεί το αρχικό fsnotify watch.
+	// Brief pause to allow the initial fsnotify watch to register.
 	time.Sleep(80 * time.Millisecond)
 
-	// 1. Δυναμική δημιουργία νέου υποφακέλου scans/ την ώρα που τρέχει ο watcher.
+	// 1. Dynamically create a new scans/ subdirectory while the watcher is running.
 	scansDir := filepath.Join(tmpRoot, "scans")
 	if err := os.MkdirAll(scansDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(60 * time.Millisecond)
 
-	// 2. Εγγραφή ΗΜΙΤΕΛΟΥΣ Nmap XML (χωρίς </nmaprun>) -> δεν πρέπει να σκάσει ούτε να γίνει ingest!
+	// 2. Write an INCOMPLETE Nmap XML file (missing </nmaprun>) -> must neither error nor ingest.
 	nmapFile := filepath.Join(scansDir, "live_scan.xml")
 	fullNmap, err := os.ReadFile(filepath.Join("..", "..", "testdata", "fixtures", "nmap.xml"))
 	if err != nil {
@@ -76,18 +76,18 @@ func TestWatcherHandlesPartialWritesAndDynamicSubdirs(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Περιμένουμε πάνω από το SettleWindow ενώ το αρχείο είναι ακόμα μισό.
+	// Wait past SettleWindow while the file is still half-written.
 	time.Sleep(220 * time.Millisecond)
 	mu.Lock()
 	if len(watchErrors) > 0 {
-		t.Fatalf("ο watcher δεν έπρεπε να πετάξει σφάλμα σε μισογραμμένο αρχείο: %v", watchErrors)
+		t.Fatalf("watcher should not emit an error on a half-written file: %v", watchErrors)
 	}
 	if len(ingestedFiles) != 0 {
-		t.Fatalf("το μισογραμμένο XML δεν έπρεπε να έχει εισαχθεί ακόμα: %v", ingestedFiles)
+		t.Fatalf("half-written XML should not have been ingested yet: %v", ingestedFiles)
 	}
 	mu.Unlock()
 
-	// 3. Ολοκλήρωση της εγγραφής του αρχείου XML.
+	// 3. Complete writing the XML file.
 	f, err := os.OpenFile(nmapFile, os.O_WRONLY|os.O_APPEND, 0o644)
 	if err != nil {
 		t.Fatal(err)
@@ -98,7 +98,7 @@ func TestWatcherHandlesPartialWritesAndDynamicSubdirs(t *testing.T) {
 	}
 	_ = f.Close()
 
-	// Αναμονή έως 1.5s για την ολοκλήρωση του debounce & ingestion.
+	// Wait up to 1.5s for debounce and ingestion to finish.
 	deadline := time.Now().Add(1500 * time.Millisecond)
 	for time.Now().Before(deadline) {
 		mu.Lock()
@@ -116,14 +116,14 @@ func TestWatcherHandlesPartialWritesAndDynamicSubdirs(t *testing.T) {
 	mu.Lock()
 	defer mu.Unlock()
 	if len(watchErrors) > 0 {
-		t.Fatalf("μη αναμενόμενα σφάλματα watcher: %v", watchErrors)
+		t.Fatalf("unexpected watcher errors: %v", watchErrors)
 	}
 	if len(ingestedFiles) != 1 || ingestedFiles[0] != "nmap" {
-		t.Fatalf("αναμενόταν αυτόματη εισαγωγή του ολοκληρωμένου nmap.xml, βρέθηκαν: %v", ingestedFiles)
+		t.Fatalf("expected automatic ingestion of completed nmap.xml, got: %v", ingestedFiles)
 	}
 
 	stats, err := st.Stats(context.Background())
 	if err != nil || stats.NodesByType["HOST"] != 1 {
-		t.Fatalf("αναμενόταν 1 κόμβος HOST στη βάση μετά το watch: %+v (err=%v)", stats, err)
+		t.Fatalf("expected 1 HOST node in database after watch: %+v (err=%v)", stats, err)
 	}
 }

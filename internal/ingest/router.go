@@ -24,13 +24,13 @@ import (
 )
 
 var (
-	// ErrUnsupportedFile επιστρέφεται όταν το αρχείο δεν ταιριάζει σε γνωστό δομημένο format.
-	ErrUnsupportedFile = errors.New("μη υποστηριζόμενος τύπος αρχείου")
-	// ErrFileIncomplete επιστρέφεται όταν το εργαλείο γράφει ακόμα στο αρχείο (π.χ. λείπει το </nmaprun>).
-	ErrFileIncomplete = errors.New("το αρχείο εξόδου δεν έχει ολοκληρωθεί ακόμα")
+	// ErrUnsupportedFile is returned when a file does not match any known structured tool format.
+	ErrUnsupportedFile = errors.New("unsupported file type")
+	// ErrFileIncomplete is returned when a tool is still writing to the file (e.g. missing </nmaprun>).
+	ErrFileIncomplete = errors.New("output file is not yet complete")
 )
 
-// FileFormat αναπαριστά τον αναγνωρισμένο τύπο δομημένου αρχείου.
+// FileFormat represents a recognized structured tool output format.
 type FileFormat string
 
 const (
@@ -43,25 +43,25 @@ const (
 	FormatPotfile FileFormat = "potfile"
 )
 
-// FileReport περιγράφει το αποτέλεσμα εισαγωγής ενός μεμονωμένου αρχείου.
+// FileReport describes the ingestion result for a single file.
 type FileReport struct {
 	FilePath string
 	Format   FileFormat
 	Result   engine.IngestResult
 }
 
-// Router αναλαμβάνει την αυτόματη αναγνώριση μορφής αρχείων και τη δρομολόγησή τους στον Graph Engine.
+// Router handles automatic file format detection and dispatches files to the Graph Engine.
 type Router struct {
 	eng *engine.Engine
 }
 
-// NewRouter δημιουργεί νέο ingestion router πάνω από τον Graph Engine.
+// NewRouter creates a new ingestion router backed by the Graph Engine.
 func NewRouter(eng *engine.Engine) *Router {
 	return &Router{eng: eng}
 }
 
-// ShouldIgnorePath φιλτράρει προσωρινά αρχεία, βάσεις SQLite, ASCII εξόδους του nmap -oA (.nmap/.gnmap),
-// εικόνες screenshots (π.χ. Flameshot στο evidence/) και κρυφούς φακέλους (.git).
+// ShouldIgnorePath filters out temporary files, SQLite databases, ASCII nmap -oA outputs (.nmap/.gnmap),
+// screenshot images (e.g. Flameshot under evidence/), and hidden directories (.git).
 func ShouldIgnorePath(path string) bool {
 	base := filepath.Base(path)
 	if base == "" || strings.HasPrefix(base, ".") {
@@ -82,8 +82,8 @@ func ShouldIgnorePath(path string) bool {
 	return false
 }
 
-// DetectFormat εξετάζει περιεχόμενο και επέκταση για ντετερμινιστική αναγνώριση εργαλείου
-// και έλεγχο δομικής πληρότητας (Settling/Integrity check).
+// DetectFormat inspects file content and extension for deterministic tool identification
+// and structural completeness (settling/integrity check).
 func DetectFormat(path string, raw []byte) (FileFormat, error) {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 {
@@ -92,7 +92,7 @@ func DetectFormat(path string, raw []byte) (FileFormat, error) {
 
 	ext := strings.ToLower(filepath.Ext(path))
 
-	// 1. Έλεγχος Nmap XML (<nmaprun ... </nmaprun>)
+	// 1. Check Nmap XML (<nmaprun ... </nmaprun>)
 	if ext == ".xml" || bytes.HasPrefix(trimmed, []byte("<?xml")) || bytes.Contains(trimmed[:minInt(len(trimmed), 512)], []byte("<nmaprun")) {
 		if bytes.Contains(trimmed, []byte("<nmaprun")) {
 			if !bytes.Contains(trimmed, []byte("</nmaprun>")) {
@@ -103,22 +103,22 @@ func DetectFormat(path string, raw []byte) (FileFormat, error) {
 		return FormatUnknown, ErrUnsupportedFile
 	}
 
-	// 2. Έλεγχος JSON / JSONL
+	// 2. Check JSON / JSONL
 	if ext == ".jsonl" || ext == ".json" || trimmed[0] == '{' {
-		// Πρώτα ελέγχουμε αν είναι JSONL (πολλαπλές γραμμές JSON ή .jsonl του Nuclei).
+		// First check whether this is JSONL (multi-line JSON or Nuclei .jsonl).
 		firstLine := firstNonEmptyLine(trimmed)
 		if isNucleiLine(firstLine) {
 			return FormatNuclei, nil
 		}
 		if ext == ".jsonl" {
-			// Αν η πρώτη γραμμή ξεκινάει με '{' αλλά δεν έχει κλείσει ακόμα.
+			// If the first line starts with '{' but has not been closed yet.
 			if len(firstLine) > 0 && firstLine[0] == '{' && !json.Valid(firstLine) {
 				return FormatNuclei, ErrFileIncomplete
 			}
 			return FormatUnknown, ErrUnsupportedFile
 		}
 
-		// Έλεγχος ενιαίου JSON αντικειμένου (π.χ. ffuf -of json ή certipy find -json).
+		// Check single JSON document formats (e.g. ffuf -of json or certipy find -json).
 		if trimmed[0] == '{' {
 			if !json.Valid(trimmed) {
 				return FormatFfuf, ErrFileIncomplete
@@ -138,12 +138,12 @@ func DetectFormat(path string, raw []byte) (FileFormat, error) {
 		}
 	}
 
-	// 3. Έλεγχος hashcat.potfile / john.pot (.potfile, .pot).
+	// 3. Check hashcat.potfile / john.pot (.potfile, .pot).
 	if potfile.LooksLikePotfile(path, trimmed) {
 		return FormatPotfile, nil
 	}
 
-	// 4. Έλεγχος NetExec / CrackMapExec text logs (.log, .txt, .nxc, .out).
+	// 4. Check NetExec / CrackMapExec text logs (.log, .txt, .nxc, .out).
 	if netexec.LooksLikeNetExec(trimmed) {
 		return FormatNetExec, nil
 	}
@@ -174,7 +174,7 @@ func isNucleiLine(line []byte) bool {
 	return hasTemplate && hasInfo
 }
 
-// IngestFile διαβάζει, αναγνωρίζει και εισάγει ένα αρχείο στον Graph Engine.
+// IngestFile reads, detects, and ingests a single file into the Graph Engine.
 func (r *Router) IngestFile(ctx context.Context, filePath string) (FileReport, error) {
 	if ShouldIgnorePath(filePath) {
 		return FileReport{FilePath: filePath}, ErrUnsupportedFile
@@ -234,8 +234,8 @@ func (r *Router) IngestFile(ctx context.Context, filePath string) (FileReport, e
 	}, nil
 }
 
-// IngestPath δέχεται είτε αρχείο είτε φάκελο (αναδρομικά) και εισάγει όλα τα υποστηριζόμενα αρχεία
-// με ντετερμινιστική σειρά προτεραιότητας (nmap -> ffuf -> nuclei).
+// IngestPath accepts either a file or a directory (recursively) and ingests all supported files
+// in deterministic priority order (nmap -> ffuf -> nuclei).
 func (r *Router) IngestPath(ctx context.Context, targetPath string) ([]FileReport, error) {
 	info, err := os.Stat(targetPath)
 	if err != nil {
@@ -266,10 +266,10 @@ func (r *Router) IngestPath(ctx context.Context, targetPath string) ([]FileRepor
 		return nil
 	})
 	if err != nil {
-		return nil, fmt.Errorf(" σάρωση φακέλου %s: %w", targetPath, err)
+		return nil, fmt.Errorf("walking directory %s: %w", targetPath, err)
 	}
 
-	// Ταξινόμηση ώστε τα .xml (nmap) να προηγούνται των .json (ffuf) και .jsonl (nuclei).
+	// Sort so .xml (nmap) precedes .json (ffuf) and .jsonl (nuclei).
 	sort.Slice(candidateFiles, func(i, j int) bool {
 		pi := extPriority(filepath.Ext(candidateFiles[i]))
 		pj := extPriority(filepath.Ext(candidateFiles[j]))
@@ -286,7 +286,7 @@ func (r *Router) IngestPath(ctx context.Context, targetPath string) ([]FileRepor
 			if errors.Is(fErr, ErrUnsupportedFile) || errors.Is(fErr, ErrFileIncomplete) {
 				continue
 			}
-			return reports, fmt.Errorf("σφάλμα στο %s: %w", f, fErr)
+			return reports, fmt.Errorf("error ingesting %s: %w", f, fErr)
 		}
 		reports = append(reports, rep)
 	}

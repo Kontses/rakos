@@ -10,7 +10,7 @@ import (
 	"github.com/Kontses/rakos/internal/model"
 )
 
-// LooksLikePotfile ελέγχει αν ένα αρχείο μοιάζει με hashcat.potfile ή john.pot.
+// LooksLikePotfile checks whether a file looks like a hashcat.potfile or john.pot file.
 func LooksLikePotfile(path string, raw []byte) bool {
 	lowerPath := strings.ToLower(path)
 	if strings.HasSuffix(lowerPath, ".potfile") || strings.HasSuffix(lowerPath, ".pot") {
@@ -19,8 +19,8 @@ func LooksLikePotfile(path string, raw []byte) bool {
 	return false
 }
 
-// Parse διαβάζει γραμμές hashcat.potfile / john.pot (hash:cleartext) και παράγει κόμβους SECRET
-// με cracked=true και AliasSecretHash ώστε ο Graph Engine να αναβαθμίζει αυτόματα υπάρχοντα hashes σε O(1)!
+// Parse reads hashcat.potfile / john.pot lines (hash:cleartext) and emits SECRET nodes
+// with cracked=true and AliasSecretHash so the Graph Engine automatically upgrades existing hashes in O(1).
 func Parse(raw []byte, _ model.SourceMeta) ([]model.GraphMutation, error) {
 	scanner := bufio.NewScanner(bytes.NewReader(raw))
 	scanner.Buffer(make([]byte, 64*1024), 2*1024*1024)
@@ -60,8 +60,8 @@ func Parse(raw []byte, _ model.SourceMeta) ([]model.GraphMutation, error) {
 			})
 		}
 
-		// Αν το ίδιο το hash περιείχε την ταυτότητα (π.χ. Kerberoast $krb5tgs$ ή NetNTLMv2 user::domain:...),
-		// δημιουργούμε αυτόματα και τον κόμβο IDENTITY + BELONGS_TO!
+		// If the hash format embeds user identity metadata (e.g. Kerberoast $krb5tgs$ or NetNTLMv2 user::domain:...),
+		// automatically emit the IDENTITY node and BELONGS_TO edge as well.
 		if username != "" {
 			if scope == "" {
 				scope = "local"
@@ -98,7 +98,7 @@ func Parse(raw []byte, _ model.SourceMeta) ([]model.GraphMutation, error) {
 	}
 
 	if err := scanner.Err(); err != nil {
-		return nil, fmt.Errorf("σφάλμα ανάγνωσης potfile: %w", err)
+		return nil, fmt.Errorf("error reading potfile: %w", err)
 	}
 	if len(mut.Nodes) == 0 {
 		return nil, nil
@@ -107,7 +107,7 @@ func Parse(raw []byte, _ model.SourceMeta) ([]model.GraphMutation, error) {
 }
 
 func splitPotfileLine(line string) (rawHash, plain, hashKind, scope, username string, ok bool) {
-	// 1. Kerberoast ($krb5tgs$) ή AS-REP ($krb5asrep$) ή crypt ($...$): το cleartext είναι μετά το τελευταίο ':'.
+	// 1. Kerberoast ($krb5tgs$), AS-REP ($krb5asrep$), or crypt ($...$): cleartext follows the last ':'.
 	if strings.HasPrefix(line, "$krb5tgs$") || strings.HasPrefix(line, "$krb5asrep$") || strings.HasPrefix(line, "$") {
 		lastColon := strings.LastIndexByte(line, ':')
 		if lastColon <= 0 {
@@ -126,7 +126,7 @@ func splitPotfileLine(line string) (rawHash, plain, hashKind, scope, username st
 		return rawHash, plain, hashKind, scope, username, true
 	}
 
-	// 2. NetNTLMv2 (user::domain:challenge:ntproofstr:blob:plaintext -> >= 5 άνω-κάτω τελείες).
+	// 2. NetNTLMv2 (user::domain:challenge:ntproofstr:blob:plaintext -> >= 5 colons).
 	if strings.Contains(line, "::") && strings.Count(line, ":") >= 5 {
 		lastColon := strings.LastIndexByte(line, ':')
 		rawHash = line[:lastColon]
@@ -139,7 +139,7 @@ func splitPotfileLine(line string) (rawHash, plain, hashKind, scope, username st
 		return rawHash, plain, "netntlmv2", scope, username, true
 	}
 
-	// 3. Απλά hex hashes (π.χ. 32-hex NTLM, 40-hex SHA1, 64-hex SHA256) ή LM:NT:plaintext.
+	// 3. Raw hex hashes (e.g. 32-hex NTLM, 40-hex SHA1, 64-hex SHA256) or LM:NT:plaintext.
 	firstColon := strings.IndexByte(line, ':')
 	if firstColon <= 0 {
 		return "", "", "", "", "", false
@@ -147,7 +147,7 @@ func splitPotfileLine(line string) (rawHash, plain, hashKind, scope, username st
 	prefix := line[:firstColon]
 	rest := line[firstColon+1:]
 
-	// Έλεγχος LM:NT:plaintext (32-hex : 32-hex : plaintext).
+	// Check for LM:NT:plaintext (32-hex : 32-hex : plaintext).
 	if len(prefix) == 32 && isHex(prefix) && len(rest) > 33 && rest[32] == ':' && isHex(rest[:32]) {
 		return prefix + ":" + rest[:32], rest[33:], "ntlm_hash", "", "", true
 	}
@@ -164,7 +164,7 @@ func splitPotfileLine(line string) (rawHash, plain, hashKind, scope, username st
 }
 
 func extractKrb5TGSIdentity(h string) (scope, user string) {
-	// Μορφή: $krb5tgs$23$*user$REALM$spn*$...
+	// Format: $krb5tgs$23$*user$REALM$spn*$...
 	starIdx := strings.IndexByte(h, '*')
 	if starIdx < 0 {
 		return "", ""
@@ -178,7 +178,7 @@ func extractKrb5TGSIdentity(h string) (scope, user string) {
 }
 
 func extractKrb5ASREPIdentity(h string) (scope, user string) {
-	// Μορφή: $krb5asrep$23$user@REALM:checksum$...
+	// Format: $krb5asrep$23$user@REALM:checksum$...
 	parts := strings.SplitN(h, "$", 5)
 	if len(parts) < 4 {
 		return "", ""

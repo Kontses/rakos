@@ -5,9 +5,9 @@ import (
 	"strings"
 )
 
-// ManPageRoff είναι το ενσωματωμένο Linux manual page (man 1 rakos) ώστε η εντολή
-// `rakos man` να δουλεύει ακόμα και αν εγκαταστάθηκε μόνο το static binary.
-const ManPageRoff = `.TH RAKOS 1 "November 2026" "Rakos v0.6.0" "User Commands"
+// ManPageRoff is the embedded Linux manual page (man 1 rakos) so `rakos man`
+// works even when only the standalone static binary is installed.
+const ManPageRoff = `.TH RAKOS 1 "November 2026" "Rakos v0.7.0" "User Commands"
 .SH NAME
 rakos \- local-first graph state and context engine for penetration testing
 .SH SYNOPSIS
@@ -16,7 +16,7 @@ rakos \- local-first graph state and context engine for penetration testing
 .I command
 [\fIoptions\fR]
 .SH DESCRIPTION
-Rakos passively ingests structured security tool outputs into a portable SQLite WAL database (engagement.db), correlates hosts, VHosts, subnets, identities, secrets, and findings, and exposes a CLI, an MCP server, and an optional offline Graph UI.
+Rakos passively ingests structured security tool outputs into a portable SQLite WAL database (engagement.db), correlates hosts, VHosts, subnets, identities, secrets, and findings, provides out-of-the-box shell integration (mktarget, settarget, lstargets), and exposes a CLI, an MCP server, and an optional offline Graph UI.
 .SH SEE ALSO
 Run 'rakos --help' or 'rakos help <command>' for detailed subcommand usage.
 `
@@ -30,6 +30,10 @@ func hasHelpFlag(args []string) bool {
 	return false
 }
 
+func (a *App) printHelpBlock(raw string) {
+	fmt.Fprintln(a.Out, ColorizeHelpText(raw, a.useColor))
+}
+
 func (a *App) printSubcommandHelp(topic string) bool {
 	t := strings.ToLower(strings.TrimSpace(topic))
 	switch t {
@@ -38,92 +42,127 @@ func (a *App) printSubcommandHelp(topic string) bool {
 		return true
 
 	case "init":
-		fmt.Fprintln(a.Out, `Χρήση: rakos init [φάκελος] [--agy]
+		a.printHelpBlock(`Usage: rakos init [dir] [--agy] [--no-notes] [--name <name>]
 
-Δημιουργεί τη δομή φακέλων του στόχου (recon/, exploits/, loot/, evidence/) και αρχικοποιεί τη βάση engagement.db.
+Creates the target directory structure (recon/, exploits/, loot/, evidence/), a structured notes.md template, and initializes engagement.db.
 
-Επιλογές:
-  --agy    Δημιουργεί αυτόματα το .agents/skills/rakos-pentest/SKILL.md για το Antigravity CLI
+Options:
+  --agy        Generate .agents/skills/rakos-pentest/SKILL.md for the Antigravity CLI
+  --no-notes   Skip automatic creation of notes.md
+  --name <S>   Custom target name for the notes.md header
 
-Παράδειγμα:
+Example:
   rakos init ./10.10.10.5 --agy`)
 		return true
 
+	case "shell":
+		a.printHelpBlock(`Usage: rakos shell [zsh|bash|powershell]
+
+Prints the built-in shell integration script (mktarget, settarget, lstargets, cltarget + Tab Completion).
+Running ./scripts/install.sh adds this automatically to ~/.zshrc and ~/.bashrc.
+
+Manual activation:
+  Zsh / Kali : eval "$(rakos shell zsh)"
+  Bash       : eval "$(rakos shell bash)"
+  PowerShell : Invoke-Expression (& rakos shell powershell)`)
+		return true
+
+	case "target", "targets":
+		a.printHelpBlock(`Usage: rakos target <mk|set|list|dirs> [arg]
+
+Dynamic path-aware target workspace management inside ~/Targets (organize freely into any category hierarchy):
+  mktarget 10.10.10.5              Creates ~/Targets/10.10.10.5
+  mktarget Clients/Acme/Web01      Creates ~/Targets/Clients/Acme/Web01 ($TARGET="Web01")
+  mktarget Labs/AD-Forest          Creates ~/Targets/Labs/AD-Forest ($TARGET="AD-Forest")
+  settarget Web01                  Recursively locates the target in any subdirectory and cd's into it
+  lstargets                        Lists all targets and highlights the active workspace [🎯 *]`)
+		return true
+
+	case "update", "upgrade":
+		a.printHelpBlock(`Usage: rakos update [--check] [--release]
+
+Automatically upgrades Rakos to the latest version from GitHub from any working directory.
+
+Options:
+  --check     Check the latest commit and release tag on GitHub without installing
+  --release   Download a prebuilt binary with SHA-256 verification from GitHub Releases`)
+		return true
+
 	case "ingest":
-		fmt.Fprintln(a.Out, `Χρήση: rakos ingest <αρχείο_ή_φάκελος>
+		a.printHelpBlock(`Usage: rakos ingest <file_or_dir>
 
-Αναγνωρίζει αυτόματα και εισάγει δομημένα αρχεία εξόδου (Nmap XML, ffuf JSON, Nuclei JSONL, NetExec log, Certipy JSON, Hashcat potfile) με SHA-256/offset idempotency.
+Automatically detects and ingests structured scan outputs (Nmap XML, ffuf JSON, Nuclei JSONL, NetExec log, Certipy JSON, Hashcat potfile) with SHA-256/offset idempotency.
 
-Παραδείγματα:
+Examples:
   rakos ingest recon/nmap_initial.xml
   rakos ingest .`)
 		return true
 
 	case "import-nxc":
-		fmt.Fprintln(a.Out, `Χρήση: rakos import-nxc <διαδρομή_db> [--subnet CIDR] [--host IP]
+		a.printHelpBlock(`Usage: rakos import-nxc <db_path> [--subnet CIDR] [--host IP]
 
-Εισάγει με ασφάλεια (read-only) hosts, identities, secrets και shares από SQLite βάση του NetExec (π.χ. smb.db), φιλτραρισμένα αποκλειστικά στο scope σου.
+Safely imports (read-only) hosts, identities, secrets, and shares from a NetExec SQLite database (e.g. smb.db), strictly filtered to your engagement scope.
 
-Παράδειγμα:
+Example:
   rakos import-nxc ~/.nxc/workspaces/default/smb.db --subnet 10.10.10.0/24`)
 		return true
 
 	case "watch":
-		fmt.Fprintln(a.Out, `Χρήση: rakos watch [φάκελος] [--settle 750ms] [--ui] [--ui-port 8484]
+		a.printHelpBlock(`Usage: rakos watch [dir] [--settle 750ms] [--ui] [--ui-port 8484]
 
-Παρακολουθεί παθητικά τον φάκελο του στόχου μέσω fsnotify και εισάγει αυτόματα κάθε νέο αρχείο μόλις ολοκληρωθεί η εγγραφή του.
+Passively watches the target workspace via fsnotify and automatically ingests new scan outputs once file writes settle.
 
-Επιλογές:
-  --settle <duration>   Χρόνος σταθεροποίησης αρχείου (προεπιλογή: 750ms)
-  --ui                  Παράλληλη εκκίνηση του προαιρετικού Graph UI στο 127.0.0.1
-  --ui-port <port>      Θύρα του Graph UI (προεπιλογή: 8484)`)
+Options:
+  --settle <duration>   File write settle/debounce window (default: 750ms)
+  --ui                  Start the optional local Graph UI alongside the watcher on 127.0.0.1
+  --ui-port <port>      Listen port for the Graph UI (default: 8484)`)
 		return true
 
 	case "ui", "gui":
-		fmt.Fprintln(a.Out, `Χρήση: rakos ui [--port 8484] [--host 127.0.0.1] [--open] [--include-raw-secrets]
+		a.printHelpBlock(`Usage: rakos ui [--port 8484] [--host 127.0.0.1] [--open] [--include-raw-secrets]
 
-Ξεκινά την προαιρετική, 100% offline οπτική προβολή γραφήματος (Query-First: Τοπολογία & Pivots, Blast Radius, Attack Path & Side-Panel).
+Starts the optional, 100% offline visual Graph UI (Query-First: Topology & Pivots, Blast Radius, Attack Path & Side Panel).
 
-Επιλογές:
-  --port <int>            Θύρα ακρόασης (προεπιλογή: 8484)
-  --host <ip>             Διεύθυνση δέσμευσης (προεπιλογή: 127.0.0.1)
-  --open                  Αυτόματο άνοιγμα στον default browser
-  --include-raw-secrets   Εμφάνιση καθαρών κωδικών στο Side-Panel αντί [REDACTED]`)
+Options:
+  --port <int>            Listen port (default: 8484)
+  --host <ip>             Bind address (default: 127.0.0.1)
+  --open                  Automatically open in the default browser
+  --include-raw-secrets   Show plaintext secrets in the side panel instead of [REDACTED]`)
 		return true
 
 	case "mcp":
-		fmt.Fprintln(a.Out, `Χρήση: rakos mcp [--include-raw-secrets]
+		a.printHelpBlock(`Usage: rakos mcp [--include-raw-secrets]
 
-Ξεκινά τον MCP Server (JSON-RPC 2.0 over stdio) για σύνδεση με AI Agents (π.χ. Antigravity agy CLI ή Ollama). Εξ ορισμού αποκρύπτει όλα τα μυστικά ως [REDACTED].`)
+Starts the MCP server (JSON-RPC 2.0 over stdio) for AI agents (e.g. Antigravity agy CLI or Ollama). Redacts all secret values as [REDACTED] by default.`)
 		return true
 
 	case "add":
-		fmt.Fprintln(a.Out, `Χρήση: rakos add <υποεντολή> [επιλογές]
+		a.printHelpBlock(`Usage: rakos add <subcommand> [options]
 
-Γρήγορες 1-line καταχωρίσεις (Tier 2 Micro-CLI):
+Fast one-line graph mutations (Tier 2 Micro-CLI):
   rakos add identity   --user <U> [--scope corp.local] [--spn ...] [--source kerbrute]
-  rakos add secret     --type <password|ntlm_hash|ssh_key|...> --value <V_ή_@file> [--user U] [--auth-to IP] [--failed-on IP] [--verified]
-  rakos add access     [--host IP_ή_$TARGET] --level <USER_SHELL|LOCAL_ADMIN|SYSTEM_ROOT> [--via ssh|winrm] [--user U]
-  rakos add pivot      --subnet <172.16.10.0/24> [--via IP_ή_$TARGET] [--tool ligolo-ng] [--interface ligolo0] [--proxy socks5://...]
-  rakos add local-port [--host IP_ή_$TARGET] --port <3306> [--service mysql] [--bind 127.0.0.1]`)
+  rakos add secret     --type <password|ntlm_hash|ssh_key|...> --value <V_or_@file> [--user U] [--auth-to IP] [--failed-on IP] [--verified]
+  rakos add access     [--host IP_or_$TARGET] --level <USER_SHELL|LOCAL_ADMIN|SYSTEM_ROOT> [--via ssh|winrm] [--user U]
+  rakos add pivot      --subnet <172.16.10.0/24> [--via IP_or_$TARGET] [--tool ligolo-ng] [--interface ligolo0] [--proxy socks5://...]
+  rakos add local-port [--host IP_or_$TARGET] --port <3306> [--service mysql] [--bind 127.0.0.1]`)
 		return true
 
 	case "attach":
-		fmt.Fprintln(a.Out, `Χρήση: rakos attach <αρχείο> [--target IP_ή_$TARGET] [--kind linpeas|winpeas|config|keepass|flag|loot] [-m "σημείωση"]
+		a.printHelpBlock(`Usage: rakos attach <file> [--target IP_or_$TARGET] [--kind linpeas|winpeas|config|keepass|flag|loot] [-m "note"]
 
-Υπολογίζει το SHA-256 ενός raw αρχείου και το συνδέει ως ARTIFACT πάνω στον στόχο.`)
+Computes the SHA-256 hash of a raw file and links it as an ARTIFACT node on the target.`)
 		return true
 
 	case "promote":
-		fmt.Fprintln(a.Out, `Χρήση: rakos promote <artifact_id_ή_filename> --title "<τίτλος>" [--category PRIVESC|AD_ABUSE|VULN|MISCONFIG] [--severity high] [-d "..."]
+		a.printHelpBlock(`Usage: rakos promote <artifact_id_or_filename> --title "<title>" [--category PRIVESC|AD_ABUSE|VULN|MISCONFIG] [--severity high] [-d "..."]
 
-Προάγει ένα συνδεδεμένο ARTIFACT σε επιβεβαιωμένο εύρημα (VERIFIED), μεταφέροντας αυτόματα το SHA-256 provenance του αρχείου.`)
+Promotes a linked ARTIFACT into a VERIFIED finding while preserving full SHA-256 file provenance.`)
 		return true
 
 	case "export":
-		fmt.Fprintln(a.Out, `Χρήση: rakos export [-o report.md] [--verified-only] [--title "..."] [--include-raw-secrets]
+		a.printHelpBlock(`Usage: rakos export [-o report.md] [--verified-only] [--title "..."] [--include-raw-secrets]
 
-Παράγει τεχνική αναφορά Markdown με Executive Summary, Host/Pivot Inventory, ευρήματα ανά κρισιμότητα και πλήρες SHA-256 Evidence Manifest.`)
+Generates a Markdown technical report with an Executive Summary, Host/Pivot Inventory, findings grouped by severity, and a full SHA-256 Evidence Manifest.`)
 		return true
 
 	case "status", "hosts", "pivots", "findings", "creds", "gaps", "trace", "verify", "fp", "oos", "note", "host":

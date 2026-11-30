@@ -1,47 +1,47 @@
-# Rakos — Αρχιτεκτονική Προδιαγραφή (DESIGN.md)
+# Rakos — Architecture Specification (DESIGN.md)
 
-> **Single Source of Truth:** Αυτό το έγγραφο ορίζει τις αμετάβλητες συνθήκες (invariants), το σχήμα βάσης δεδομένων, την ενδιάμεση αναπαράσταση (IR) και τους κανόνες κανονικοποίησης του **Rakos** πριν από κάθε προσθήκη κώδικα.
-
----
-
-## 1. Σκοπός & Φιλοσοφία
-
-Το **Rakos** είναι ένας **100% Local-First, Zero-Friction Graph State & Context Engine** για security assessments και pentests:
-* Διαβάζει παθητικά δομημένα αρχεία εξόδου εργαλείων (`XML`, `JSON`, `JSONL`) από τον φάκελο του εκάστοτε engagement.
-* Ενοποιεί τις οντότητες και τις σχέσεις τους σε **ένα φορητό αρχείο SQLite (`engagement.db`)** ανά έργο.
-* Εκθέτει καθαρά SQLite Views και CLI εντολές για τον αναλυτή, καθώς και έναν **Read-First MCP Server** για AI Agents (όπως το **Antigravity `agy` CLI με Gemini Flash** στο Kali ή τοπικό **Ollama**).
-
-### Βρόχος Αυτοματοποίησης με AI Agent (`agy` στο Kali)
-1. Ο AI Agent καλεί μέσω MCP τα `find_coverage_gaps` ή `get_host_context`.
-2. Βλέπει τι εκκρεμεί (π.χ. ανοιχτή υπηρεσία HTTP στην πόρτα `8080` χωρίς web enumeration ή valid credential χωρίς δοκιμή πρόσβασης).
-3. Εκτελεί το κατάλληλο εργαλείο στο Kali γράφοντας δομημένο αρχείο στον φάκελο παρακολούθησης (π.χ. `ffuf ... -of json -o workspace/web/ffuf_8080.json`).
-4. Ο `rakos watch` daemon εντοπίζει το αρχείο, περιμένει να ολοκληρωθεί η εγγραφή (Settling Window) και ενημερώνει ατομικά το γράφημα.
-5. Ο Agent λαμβάνει συμπιεσμένο context (υπογράφημα με token budget) και προχωρά στο επόμενο βήμα, ενώ τα ωμά passwords/hashes παραμένουν ασφαλή τοπικά στη SQLite (`[REDACTED]` στο MCP εξ ορισμού).
+> **Single Source of Truth:** This document defines the core invariants, database schema, intermediate representation (IR), and canonicalization rules of **Rakos**.
 
 ---
 
-## 2. Οι 5+3 Αλγοριθμικοί Κανόνες (Invariants)
+## 1. Purpose & Philosophy
+
+**Rakos** is a **100% Local-First, Zero-Friction Graph State & Context Engine** for penetration testing and security assessments:
+* Passively ingests structured tool output files (`XML`, `JSON`, `JSONL`, logs, potfiles) from your target workspace directory.
+* Consolidates entities and relationships into **a single portable SQLite file (`engagement.db`)** per target/engagement.
+* Exposes clean SQLite Views and CLI commands for human analysts alongside a **Read-First MCP Server** for AI Agents (such as **Antigravity `agy` CLI** on Kali Linux or local **Ollama** models) and an optional **Offline Graph Explorer UI**.
+
+### AI-Assisted Assessment Loop (`agy` on Kali)
+1. The AI Agent calls `find_coverage_gaps` or `get_host_context` over MCP.
+2. It identifies pending attack surface (e.g., an open HTTP service on port `8080` lacking web enumeration, or a valid credential not yet tested for shell access).
+3. It runs standard Kali tools writing structured output to the watched folder (e.g., `ffuf ... -of json -o recon/ffuf_8080.json`).
+4. The `rakos watch` daemon detects the file, waits for writes to settle (Settling Window), and atomically updates the graph.
+5. The Agent receives a token-budgeted subgraph while raw cleartext secrets remain safely redacted (`[REDACTED]`) over MCP by default.
+
+---
+
+## 2. Core Algorithmic Invariants
 
 ### 2.1 Ingestion Pipeline, Debounce & Idempotency
-1. **Όχι Stdin Pipes:** Η είσοδος γίνεται από δομημένα αρχεία στο filesystem ή ρητές εντολές CLI.
-2. **Settling Window:** Κάθε αρχείο επεξεργάζεται μόνο όταν τα `size` και `mtime` παραμείνουν σταθερά για τουλάχιστον `750ms` και περάσει δομικό έλεγχο ακεραιότητας.
-3. **Pure Parsers:** Κανένας parser δεν εκτελεί SQL. Όλοι οι parsers είναι καθαρές συναρτήσεις:
+1. **No Fragile Stdin Pipes:** Ingestion operates on structured files on disk or explicit micro-CLI commands.
+2. **Settling Window:** Watched files are ingested only after `size` and `mtime` stabilize for at least `750ms` and pass format-level completeness checks (e.g., closing `</nmaprun>`).
+3. **Pure Parsers:** Parsers never execute SQL. Every parser is a deterministic pure function:
    `Parse(raw []byte, meta SourceMeta) ([]GraphMutation, error)`
-4. **Snapshot vs Streaming (`.jsonl`) Αρχεία:**
-   * Για snapshot αρχεία (`nmap.xml`, `ffuf.json`), αν το `sha256_hash` υπάρχει ήδη στον πίνακα `evidence`, η εισαγωγή τερματίζει αμέσως σε `O(1)`.
-   * Για append-only αρχεία (`nuclei.jsonl`), αποθηκεύεται το `last_offset` (σε bytes) ανά `raw_file_path` ώστε να διαβάζονται μόνο οι νέες γραμμές.
-5. **SQLite Concurrency:** Ενεργοποίηση `PRAGMA journal_mode=WAL;`, `PRAGMA foreign_keys=ON;` και `PRAGMA busy_timeout=5000;`. Κάθε εισαγωγή εκτελείται σε **ένα ατομικό transaction**.
+4. **Snapshot vs. Streaming (`.jsonl`) Files:**
+   * Snapshot files (`nmap.xml`, `ffuf.json`, `certipy.json`): if `sha256_hash` already exists in `evidence`, ingestion short-circuits in `O(1)`.
+   * Append-only files (`nuclei.jsonl`, `netexec.log`, `hashcat.potfile`): `last_offset` (in bytes) is tracked per `raw_file_path` so only newly appended lines are processed.
+5. **SQLite Concurrency:** Configured with `PRAGMA journal_mode=WAL;`, `PRAGMA foreign_keys=ON;`, and `PRAGMA busy_timeout=5000;`. Each batch commits inside **a single atomic transaction**.
 
 ### 2.2 Entity Resolution & Canonical Keys
-1. **Αυστηρός Διαχωρισμός `HOST` και `VHOST`:** Ένα FQDN (`api.corp.local`) και μια IP (`10.10.10.5`) **δεν** συγχωνεύονται στον ίδιο κόμβο, ώστε να μην καταστρέφεται το Virtual Hosting. Συνδέονται με ακμή `VHOST --[RESOLVES_TO]--> HOST`.
-2. **Union-Find Merge για `HOST`:** Δύο κόμβοι `HOST` συγχωνεύονται αυτόματα μόνο αν μοιράζονται ισχυρό κλειδί ταυτότητας στον πίνακα `aliases` (`mac`, `ssh_hostkey`, `smb_guid`) ή με ρητή εντολή χρήστη.
-3. **Κανονικοποίηση `ENDPOINT` & Samples:**
-   * Τα query parameters ταξινομούνται αλφαβητικά ως προς τα κλειδιά τους (`?b=2&a=1` -> `?a&b`).
-   * Αριθμητικά segments και UUIDs σε paths συμπτύσσονται (`/api/users/102` -> `/api/users/{int}`, `/items/550e8400-...` -> `/items/{uuid}`).
-   * Στο `properties_json` του κόμβου `ENDPOINT` διατηρείται bounded λίστα `samples_by_status` (έως 5 πραγματικά URLs ανά HTTP status code) ώστε να μη χάνεται ποτέ το ακριβές URI που έδωσε π.χ. `500` ή `200`.
+1. **Strict `HOST` vs. `VHOST` Separation:** An FQDN (`api.corp.local`) and an IP (`10.10.10.5`) are **never** merged into the same node, preserving Virtual Hosting relationships via `VHOST --[RESOLVES_TO]--> HOST`.
+2. **Union-Find Merge for Dual-Homed `HOST` Nodes:** Two `HOST` nodes merge automatically only when sharing a strong hardware/cryptographic alias in `aliases` (`mac`, `ssh_hostkey`, `smb_guid`) or via explicit `rakos host merge`.
+3. **`ENDPOINT` Canonicalization & Bounded Samples:**
+   * Query parameter keys are sorted alphabetically (`?b=2&a=1` -> `?a&b`).
+   * Numeric path segments and UUIDs collapse (`/api/users/102` -> `/api/users/{int}`, `/items/550e8400-...` -> `/items/{uuid}`).
+   * `properties_json` retains a bounded `samples_by_status` map (up to 5 concrete URIs per HTTP status code) so exact high-interest URLs (`200`, `500`, etc.) are never lost.
 
-#### Μορφή Κανονικών Κλειδιών (`canonical_key` — Ontology v2)
-| Node Type | Μορφή `canonical_key` | Παράδειγμα |
+#### Canonical Key Format (`canonical_key` — Ontology v2)
+| Node Type | `canonical_key` Pattern | Example |
 | :--- | :--- | :--- |
 | `HOST` | `host:{ip_or_uid}` | `host:10.10.10.5` |
 | `VHOST` | `vhost:{lowercase_fqdn}` | `vhost:app.corp.local` |
@@ -53,61 +53,73 @@
 | `FINDING` | `find:{target_key}:{detector_id}` | `find:svc:host:10.10.10.5:tcp:445:smb-signing-disabled` |
 | `ARTIFACT` | `art:{sha256_or_slug}` | `art:e3b0c44298fc1c14` |
 
-### 2.3 State Precedence Lattice (Προστασία Ανθρώπινης Ανάλυσης)
-Οι καταστάσεις ακολουθούν αυστηρή αριθμητική ιεραρχία (`status_rank`):
-* **Βαθμίδα 1:** `DISCOVERED` (`rank = 1`) — παράγεται από όλους τους αυτοματοποιημένους parsers.
-* **Βαθμίδα 2:** `IN_PROGRESS` (`rank = 2`) — υπό έλεγχο.
-* **Βαθμίδα 3:** `VERIFIED`, `FALSE_POSITIVE`, `OUT_OF_SCOPE` (`rank = 3`) — τελική απόφαση αναλυτή.
+### 2.3 State Precedence Lattice (Analyst Triage Protection)
+Edge and finding states follow a strict monotonic rank (`status_rank`):
+* **Rank 1:** `DISCOVERED` (`rank = 1`) — emitted by automated parsers.
+* **Rank 2:** `IN_PROGRESS` (`rank = 2`) — under active investigation.
+* **Rank 3:** `VERIFIED`, `FALSE_POSITIVE`, `OUT_OF_SCOPE` (`rank = 3`) — analyst decision.
 
-**Κανόνας Μη-Υποβάθμισης:** Ένας αυτοματοποιημένος parser (`is_manual = false`) δεν επιτρέπεται ποτέ να μειώσει υπάρχον `status_rank` ούτε να αλλάξει κατάσταση ίσης/ανώτερης βαθμίδας. Ενημερώνει μόνο το `last_seen`, εμπλουτίζει μη-καταστροφικά το `properties_json` και προσθέτει εγγραφή στον πίνακα `edge_evidence`.
+**Non-Downgrade Invariant:** Automated parsers (`is_manual = false`) can never downgrade `status_rank` or overwrite an equal/higher rank status. They only refresh `last_seen`, non-destructively merge `properties_json`, and link `edge_evidence`.
 
 ### 2.4 Cycle-Safe Graph Traversal & Coverage Gaps
-* Κάθε αναδρομικό `WITH RECURSIVE` query επιβάλλει όριο βάθους (`depth <= max_hops`) και path tracking (`instr(visited_path, ',' || next_id || ',') = 0`).
-* Τα κενά κάλυψης (Coverage Gaps) υπολογίζονται ντετερμινιστικά μέσω `NOT EXISTS` anti-joins.
+* Every recursive `WITH RECURSIVE` CTE enforces both a hop limit (`depth <= max_hops`) and visited-node cycle prevention (`instr(visited_path, ',' || next_id || ',') = 0`).
+* Coverage gaps and unexploited credential pivot opportunities are computed deterministically via `NOT EXISTS` anti-joins.
 
 ### 2.5 MCP Context Compression & Secret Redaction
-* **Scoring:** `VERIFIED` findings / credentials / manual notes (`100`) > ενεργά services & ενδιαφέροντα HTTP statuses `200/302/401/405/500` (`50`) > `403/404` & static assets (`10`).
-* **Hard Budget:** Σκληρό όριο `max_nodes` ανά απόκριση MCP, με πεδίο `omitted_summary` για όσα κόπηκαν.
-* **OpSec Redaction:** Στη SQLite αποθηκεύονται **όλα** τα secrets κανονικά για τον χρήστη. Στο MCP layer το πεδίο `secret_value` αντικαθίσταται εξ ορισμού από `[REDACTED:{cred_id}]` (εκτός αν δοθεί ρητά `--include-raw-secrets`).
+* **Priority Scoring:** `VERIFIED` findings / credentials / manual notes (`100`) > open services & high-signal HTTP statuses `200/302/401/405/500` (`50`) > `403/404` & static assets (`10`).
+* **Hard Node Budget:** Enforces `max_nodes` per response with an `omitted_summary` count per truncated node type.
+* **OpSec Redaction:** Full secrets are stored locally in SQLite for the operator, while MCP responses and default Graph UI views mask `secret_value` as `[REDACTED:{cred_id}]` unless `--include-raw-secrets` is explicitly passed.
 
 ---
 
-## 3. Σχήμα Βάσης Δεδομένων (5 Core Πίνακες + 4 SQLite Views)
+## 3. Database Schema (5 Core Tables + 5 SQLite Views)
 
-### Πυρήνας Γραφήματος (5 Πίνακες)
+### Core Property Graph Tables
 1. `nodes`: `id`, `type`, `canonical_key`, `label`, `properties_json`, `first_seen`, `last_seen`
 2. `aliases`: `alias_type`, `alias_value`, `node_id`
 3. `edges`: `id`, `source_id`, `target_id`, `relation_type`, `status`, `status_rank`, `confidence`, `properties_json`, `first_seen`, `last_seen`
 4. `evidence`: `id`, `source_tool`, `raw_file_path`, `sha256_hash`, `last_offset`, `ingested_at`, `notes`
 5. `edge_evidence`: `edge_id`, `evidence_id`, `observed_at`
 
-### Προβολές Χρήστη (Human-Readable SQLite Views)
-Για άμεση επιθεώρηση της `engagement.db` από τον αναλυτή (π.χ. μέσω DB Browser for SQLite, DBeaver ή CLI):
-* `v_hosts`: Συγκεντρωτική εικόνα κάθε host (IP, OS, `access_level`, συνδεδεμένα VHosts, πλήθος ανοιχτών services).
-* `v_credentials`: Ενοποιημένη εικόνα `IDENTITY` + `SECRET` (`cred_id`, `scope`, `username`, `secret_type` με `[CRACKED]`, `secret_value` / `cleartext_value`, `authenticated_targets`, `failed_targets` από `AUTH_FAILED_ON`, `leaked_from`).
-* `v_findings`: Όλα τα ευρήματα με `category` (`VULN`, `PRIVESC`, `AD_ABUSE`, `MISCONFIG`), `severity`, `status`, target κόμβο και τις πηγές τεκμηρίωσης (`evidence` files).
-* `v_pivots`: Εσωτερικά υποδίκτυα (`SUBNET`), μέσω ποιου gateway `HOST` είναι προσβάσιμα (`REACHABLE_VIA`), `tool` (`ligolo-ng`/`chisel`/`ssh`), `interface`/`proxy` και πλήθος συνδεδεμένων hosts (`IN_SUBNET`).
-* `v_coverage_gaps`: Ανοιχτές υπηρεσίες και endpoints που βρίσκονται ακόμα σε `DISCOVERED` χωρίς συσχετισμένα ευρήματα ή περαιτέρω έλεγχο.
+### Human-Readable SQLite Views
+Inspect `engagement.db` directly in DB Browser for SQLite, DBeaver, or `sqlite3`:
+* `v_hosts`: Consolidated host inventory (IP, OS, `access_level`, associated VHosts, open service count).
+* `v_credentials`: Unified `IDENTITY` + `SECRET` view (`cred_id`, `scope`, `username`, `secret_type` including `[CRACKED]`, `secret_value`, `authenticated_targets`, `failed_targets`, `leaked_from`).
+* `v_findings`: Findings with `category` (`VULN`, `PRIVESC`, `AD_ABUSE`, `MISCONFIG`), `severity`, `status`, target label, and provenance files.
+* `v_pivots`: Internal `SUBNET` routes, gateway `HOST` (`REACHABLE_VIA`), tunneling `tool` (`ligolo-ng`/`chisel`/`ssh`), `interface`/`proxy`, and discovered subnet hosts (`IN_SUBNET`).
+* `v_coverage_gaps`: Open services and endpoints still at `DISCOVERED` with no linked findings or triage.
 
 ---
 
-## 4. Δομή Πακέτων (Go Standard Layout)
+## 4. Package Layout
 
 ```text
-Rakos/
+rakos/
 ├── DESIGN.md
+├── README.md
+├── LICENSE
 ├── go.mod
 ├── cmd/
-│   └── rakos/          # CLI & MCP Server binary entrypoint
+│   └── rakos/            # CLI, Watcher, UI & MCP binary entrypoint
 ├── internal/
-│   ├── model/            # GraphMutation IR, Node/Edge types, State Precedence Lattice
+│   ├── model/            # GraphMutation IR, Ontology v2 types, State Lattice
 │   ├── canon/            # Canonicalizer (IP, VHost, URL query sorting, path parameterization)
-│   ├── store/            # Pure-Go SQLite (WAL) migrations, queries & SQL Views
-│   ├── engine/           # Atomic ingestion, SHA-256/offset idempotency, Host merge
-│   └── parser/           # Pure deterministic parsers (μηδέν SQL)
-│       ├── nmap/         # Nmap XML (-oX)
-│       ├── ffuf/         # ffuf JSON (-of json)
-│       └── nuclei/       # Nuclei JSONL (-jsonl)
-└── testdata/
-    └── fixtures/         # Στατικά δείγματα εξόδου για τα tests του Milestone 1
+│   ├── store/            # Pure-Go SQLite (WAL) schema, queries & SQL Views
+│   ├── engine/           # Atomic ingestion, SHA-256/offset idempotency, Union-Find merge, BFS
+│   ├── ingest/           # File format auto-detection & completeness router
+│   ├── watcher/          # fsnotify directory watcher with settling window
+│   ├── importer/nxcdb/   # Read-only scoped NetExec SQLite importer
+│   ├── parser/           # Pure deterministic parsers (nmap, ffuf, nuclei, netexec, certipy, potfile)
+│   ├── cli/              # CLI commands, ANSI help, shell hooks (mktarget/settarget), self-updater
+│   ├── mcp/              # JSON-RPC 2.0 MCP server over stdio
+│   ├── ui/               # Optional embedded offline Query-First Graph Explorer UI
+│   └── report/           # Markdown report exporter with SHA-256 provenance manifest
+├── integrations/
+│   ├── agy/              # Antigravity MCP config & pentest Skill
+│   └── kali/             # Kali Linux .desktop launcher & menu icons
+├── man/
+│   └── rakos.1           # Linux manual page (man 1 rakos)
+└── scripts/
+    ├── install.sh        # Automated Linux / Kali installer
+    └── install.ps1       # Automated Windows 11 PowerShell installer
 ```

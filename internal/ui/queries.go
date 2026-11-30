@@ -13,7 +13,7 @@ import (
 	"github.com/Kontses/rakos/internal/store"
 )
 
-// GraphNode αναπαριστά έναν κόμβο πάνω στον οπτικό καμβά (10–35 κόμβοι, μηδέν θόρυβος).
+// GraphNode represents a node on the visual canvas (10–35 nodes, zero clutter).
 type GraphNode struct {
 	ID       string `json:"id"`
 	Type     string `json:"type"`
@@ -24,17 +24,17 @@ type GraphNode struct {
 	Layer    int    `json:"layer"`
 }
 
-// GraphEdge αναπαριστά μια οπτική ακμή με σημασιολογικό στυλ (valid, failed, untested, pivot, attack, normal).
+// GraphEdge represents a visual edge with semantic styling (valid, failed, untested, pivot, attack, normal).
 type GraphEdge struct {
-	ID       string `json:"id"`
-	Source   string `json:"source"`
-	Target   string `json:"target"`
-	Label    string `json:"label"`
-	Kind     string `json:"kind"` // valid (πράσινη), failed (κόκκινη), untested (γκρι διακεκομμένη), pivot, attack, normal
-	Status   string `json:"status,omitempty"`
+	ID     string `json:"id"`
+	Source string `json:"source"`
+	Target string `json:"target"`
+	Label  string `json:"label"`
+	Kind   string `json:"kind"` // valid (green), failed (red), untested (gray dashed), pivot, attack, normal
+	Status string `json:"status,omitempty"`
 }
 
-// LensGraph είναι η απόκριση κάθε οπτικού φακού (Lens).
+// LensGraph is the response payload of each visual Lens.
 type LensGraph struct {
 	Lens        string      `json:"lens"`
 	Title       string      `json:"title"`
@@ -44,7 +44,7 @@ type LensGraph struct {
 	Edges       []GraphEdge `json:"edges"`
 }
 
-// SearchItem είναι ένα αποτέλεσμα στη μπάρα Instant Search / Autocomplete.
+// SearchItem is a single result in the Instant Search / Autocomplete bar.
 type SearchItem struct {
 	ID       string `json:"id"`
 	Type     string `json:"type"`
@@ -52,7 +52,7 @@ type SearchItem struct {
 	Subtitle string `json:"subtitle,omitempty"`
 }
 
-// NodeDetail περιέχει όλες τις λεπτομέρειες που ανοίγουν στο δεξί Side-Panel (ports, endpoints, findings, evidence).
+// NodeDetail holds all details displayed in the right Side-Panel (ports, endpoints, findings, evidence).
 type NodeDetail struct {
 	ID           string              `json:"id"`
 	Type         string              `json:"type"`
@@ -69,9 +69,9 @@ type NodeDetail struct {
 	Evidence     []store.EvidenceRow `json:"evidence,omitempty"`
 }
 
-// RelationItem συνοψίζει μια εισερχόμενη ή εξερχόμενη ακμή ενός κόμβου στο Side-Panel.
+// RelationItem summarizes an incoming or outgoing edge of a node in the Side-Panel.
 type RelationItem struct {
-	Direction string `json:"direction"` // "->" ή "<-"
+	Direction string `json:"direction"` // "->" or "<-"
 	Relation  string `json:"relation"`
 	PeerID    string `json:"peer_id"`
 	PeerType  string `json:"peer_type"`
@@ -79,7 +79,7 @@ type RelationItem struct {
 	Status    string `json:"status"`
 }
 
-// ServiceItem συνοψίζει μια υπηρεσία στο Side-Panel ενός HOST.
+// ServiceItem summarizes a service in a HOST's Side-Panel.
 type ServiceItem struct {
 	ID       string `json:"id"`
 	Port     int    `json:"port"`
@@ -90,7 +90,7 @@ type ServiceItem struct {
 	Exposure string `json:"exposure"`
 }
 
-// EndpointItem συνοψίζει ένα web endpoint ή SMB share στο Side-Panel.
+// EndpointItem summarizes a web endpoint or SMB share in the Side-Panel.
 type EndpointItem struct {
 	ID         string `json:"id"`
 	Label      string `json:"label"`
@@ -98,7 +98,7 @@ type EndpointItem struct {
 	Perms      string `json:"permissions,omitempty"`
 }
 
-// ArtifactItem συνοψίζει ένα συνδεδεμένο αρχείο loot/flag/linpeas στο Side-Panel.
+// ArtifactItem summarizes a linked loot/flag/linpeas file in the Side-Panel.
 type ArtifactItem struct {
 	ID       string `json:"id"`
 	Label    string `json:"label"`
@@ -107,7 +107,7 @@ type ArtifactItem struct {
 	FilePath string `json:"file_path"`
 }
 
-// SearchNodes εκτελεί ακαριαία αναζήτηση (< 5ms) πάνω στους κόμβους υψηλής σημασίας (εξαιρώντας θορυβώδη endpoints/ports).
+// SearchNodes executes sub-5ms instant search across high-value nodes (excluding noisy endpoints/ports).
 func SearchNodes(ctx context.Context, st *store.Store, query string, limit int) ([]SearchItem, error) {
 	if limit <= 0 || limit > 30 {
 		limit = 20
@@ -196,12 +196,12 @@ func buildSearchSubtitle(nodeType string, props map[string]any) string {
 	}
 }
 
-// BuildTopologyLens κατασκευάζει την Όψη 1: Τοπολογία Δικτύου & Διαδρομές Pivoting.
+// BuildTopologyLens builds Lens 1: Network Topology & Pivoting Routes.
 func BuildTopologyLens(ctx context.Context, st *store.Store) (LensGraph, error) {
 	graph := LensGraph{
 		Lens:        "topology",
-		Title:       "Τοπολογία Δικτύου & Διαδρομές Pivoting",
-		Description: "Εμφανίζει Dual-Homed Gateways, Τούνελ (Ligolo/Chisel/SOCKS), Εσωτερικά Subnets, Hosts και VHosts χωρίς θόρυβο πορτών.",
+		Title:       "Network Topology & Pivoting Routes",
+		Description: "Displays dual-homed gateways, tunnels (Ligolo/Chisel/SOCKS), internal subnets, hosts, and VHosts without port clutter.",
 		Nodes:       []GraphNode{},
 		Edges:       []GraphEdge{},
 	}
@@ -210,7 +210,7 @@ func BuildTopologyLens(ctx context.Context, st *store.Store) (LensGraph, error) 
 	gatewayHostIDs := make(map[string]bool)
 	hostsInSubnets := make(map[string]bool)
 
-	// 1. Φόρτωση όλων των HOST κόμβων.
+	// 1. Load all HOST nodes.
 	hosts, err := st.ListNodesByType(ctx, model.NodeHost)
 	if err != nil {
 		return graph, err
@@ -228,7 +228,7 @@ func BuildTopologyLens(ctx context.Context, st *store.Store) (LensGraph, error) 
 		}
 	}
 
-	// 2. Φόρτωση όλων των SUBNET κόμβων.
+	// 2. Load all SUBNET nodes.
 	subnets, err := st.ListNodesByType(ctx, model.NodeSubnet)
 	if err != nil {
 		return graph, err
@@ -243,7 +243,7 @@ func BuildTopologyLens(ctx context.Context, st *store.Store) (LensGraph, error) 
 		}
 	}
 
-	// 3. Φόρτωση VHOST κόμβων (έως 15 για καθαρότητα καμβά).
+	// 3. Load VHOST nodes (up to 15 to keep the canvas clean).
 	vhosts, err := st.ListNodesByType(ctx, model.NodeVHost)
 	if err != nil {
 		return graph, err
@@ -261,7 +261,7 @@ func BuildTopologyLens(ctx context.Context, st *store.Store) (LensGraph, error) 
 		}
 	}
 
-	// 4. Φόρτωση ακμών REACHABLE_VIA, IN_SUBNET, RESOLVES_TO.
+	// 4. Load REACHABLE_VIA, IN_SUBNET, and RESOLVES_TO edges.
 	allEdges, err := st.ListEdges(ctx)
 	if err != nil {
 		return graph, err
@@ -269,7 +269,7 @@ func BuildTopologyLens(ctx context.Context, st *store.Store) (LensGraph, error) 
 	for _, ed := range allEdges {
 		switch ed.RelationType {
 		case model.RelReachableVia:
-			// SUBNET --[REACHABLE_VIA]--> Gateway HOST: οπτικά δείχνουμε Gateway HOST -> SUBNET!
+			// SUBNET --[REACHABLE_VIA]--> Gateway HOST: visually render Gateway HOST -> SUBNET.
 			subNode, okSub := nodeMap[ed.SourceID]
 			gwNode, okGW := nodeMap[ed.TargetID]
 			if okSub && okGW {
@@ -286,7 +286,7 @@ func BuildTopologyLens(ctx context.Context, st *store.Store) (LensGraph, error) 
 			}
 
 		case model.RelInSubnet:
-			// HOST --[IN_SUBNET]--> SUBNET: οπτικά δείχνουμε SUBNET -> Εσωτερικός HOST!
+			// HOST --[IN_SUBNET]--> SUBNET: visually render SUBNET -> Internal HOST.
 			hostNode, okH := nodeMap[ed.SourceID]
 			subNode, okS := nodeMap[ed.TargetID]
 			if okH && okS && !gatewayHostIDs[hostNode.ID] {
@@ -315,8 +315,8 @@ func BuildTopologyLens(ctx context.Context, st *store.Store) (LensGraph, error) 
 		}
 	}
 
-	// Ανάθεση επιπέδων (Layers) για καθαρό Left-to-Right DAG:
-	// Layer 0: VHosts, Layer 1: Άμεσα προσβάσιμοι / Gateway Hosts, Layer 2: Εσωτερικά Subnets, Layer 3: Εσωτερικοί Hosts!
+	// Assign layers for a clean left-to-right DAG:
+	// Layer 0: VHosts, Layer 1: Directly reachable / Gateway Hosts, Layer 2: Internal Subnets, Layer 3: Internal Hosts.
 	for id, n := range nodeMap {
 		if n.Type == "HOST" && hostsInSubnets[id] && !gatewayHostIDs[id] {
 			n.Layer = 3
@@ -345,18 +345,18 @@ func buildPivotEdgeLabel(props map[string]any) string {
 	return strings.Join(parts, " • ")
 }
 
-// BuildBlastRadiusLens κατασκευάζει την Όψη 2: Ακτίνα Πρόσβασης ενός Credential / Identity
-// με Πράσινες (VALID), Κόκκινες (FAILED) και δυναμικές Γκρι Διακεκομμένες (UNTESTED) ακμές!
+// BuildBlastRadiusLens builds Lens 2: Credential / Identity Blast Radius
+// with Green (VALID), Red (FAILED), and dynamic Gray Dashed (UNTESTED) edges.
 func BuildBlastRadiusLens(ctx context.Context, st *store.Store, targetID string) (LensGraph, error) {
 	graph := LensGraph{
 		Lens:        "blast-radius",
-		Title:       "Ακτίνα Πρόσβασης Διαπιστευτηρίων (Credential Blast Radius)",
-		Description: "Πράσινο = Επιβεβαιωμένη πρόσβαση • Κόκκινο = Απέτυχε • Γκρι Διακεκομμένο = Ανοιχτή υπηρεσία όπου ΔΕΝ έχει δοκιμαστεί ακόμα.",
+		Title:       "Credential Blast Radius",
+		Description: "Green = Verified access • Red = Failed auth • Gray Dashed = Open auth service not yet tested.",
 		Nodes:       []GraphNode{},
 		Edges:       []GraphEdge{},
 	}
 
-	// Αν δεν δόθηκε ID, επιλέγουμε αυτόματα το πρώτο διαθέσιμο IDENTITY ή SECRET ή CREDENTIAL.
+	// If no ID was given, automatically select the first available IDENTITY, SECRET, or CREDENTIAL.
 	focusID := strings.TrimSpace(targetID)
 	if focusID == "" {
 		err := st.DB().QueryRowContext(ctx, `
@@ -375,7 +375,7 @@ func BuildBlastRadiusLens(ctx context.Context, st *store.Store, targetID string)
 
 	focusNode, err := st.GetNodeByID(ctx, focusID)
 	if err != nil {
-		// Δοκιμή και με canonical_key ή username search.
+		// Fall back to canonical_key or username search.
 		items, sErr := SearchNodes(ctx, st, focusID, 5)
 		if sErr == nil {
 			for _, it := range items {
@@ -386,7 +386,7 @@ func BuildBlastRadiusLens(ctx context.Context, st *store.Store, targetID string)
 			}
 		}
 		if err != nil || focusNode == nil {
-			return graph, fmt.Errorf("δεν βρέθηκε ταυτότητα ή μυστικό για %q", targetID)
+			return graph, fmt.Errorf("no identity or secret found for %q", targetID)
 		}
 	}
 	graph.FocusNodeID = focusNode.ID
@@ -405,7 +405,7 @@ func BuildBlastRadiusLens(ctx context.Context, st *store.Store, targetID string)
 			Sublabel: "Scope: " + strProp(focusNode.Properties, "scope", "local"),
 			Layer:    1,
 		}
-		// Εύρεση όλων των SECRET κόμβων που ανήκουν σε αυτή την ταυτότητα (BELONGS_TO).
+		// Find all SECRET nodes belonging to this identity (BELONGS_TO).
 		rows, qErr := st.DB().QueryContext(ctx, `
 			SELECT s.id, s.label, s.properties_json
 			FROM edges e
@@ -457,7 +457,7 @@ func BuildBlastRadiusLens(ctx context.Context, st *store.Store, targetID string)
 			Badge:    strings.ToUpper(badge),
 			Layer:    2,
 		}
-		// Αν συνδέεται με IDENTITY, την προσθέτουμε στο Layer 1.
+		// If linked to an IDENTITY, add it to Layer 1.
 		var idNodeID, idLbl, idPropsRaw string
 		if st.DB().QueryRowContext(ctx, `
 			SELECT i.id, i.label, i.properties_json
@@ -486,7 +486,7 @@ func BuildBlastRadiusLens(ctx context.Context, st *store.Store, targetID string)
 
 	testedHostIDs := make(map[string]bool)
 
-	// 2. Εξέταση όλων των ακμών των secrets & της identity (LEAKED_FROM, AUTHENTICATES_TO, AUTH_FAILED_ON, HAS_ACCESS, CAN_ACCESS_RESOURCE).
+	// 2. Inspect all edges of secrets & identity (LEAKED_FROM, AUTHENTICATES_TO, AUTH_FAILED_ON, HAS_ACCESS, CAN_ACCESS_RESOURCE).
 	allEdges, err := st.ListEdges(ctx)
 	if err != nil {
 		return graph, err
@@ -501,7 +501,7 @@ func BuildBlastRadiusLens(ctx context.Context, st *store.Store, targetID string)
 						ID:       srcNode.ID,
 						Type:     string(srcNode.Type),
 						Label:    srcNode.Label,
-						Sublabel: "Πηγή Διαρροής",
+						Sublabel: "Leak Source",
 						Layer:    0,
 					}
 					graph.Edges = append(graph.Edges, GraphEdge{
@@ -558,11 +558,11 @@ func BuildBlastRadiusLens(ctx context.Context, st *store.Store, targetID string)
 					testedHostIDs[hNode.ID] = true
 					acc := strProp(hNode.Properties, "access_level", "NONE")
 					nodeMap[hNode.ID] = GraphNode{
-						ID:       hNode.ID,
-						Type:     "HOST",
-						Label:    hNode.Label,
-						Badge:    acc,
-						Layer:    3,
+						ID:    hNode.ID,
+						Type:  "HOST",
+						Label: hNode.Label,
+						Badge: acc,
+						Layer: 3,
 					}
 					anchorSrc := primaryIdentID
 					for sid := range secretIDs {
@@ -583,9 +583,9 @@ func BuildBlastRadiusLens(ctx context.Context, st *store.Store, targetID string)
 		}
 	}
 
-	// 3. Δυναμικός Υπολογισμός UNTESTED Hosts (Γκρι Διακεκομμένες Ακμές!):
-	// Εντοπίζουμε όλους τους hosts που έχουν ανοιχτές υπηρεσίες αυθεντικοποίησης (SSH, SMB, WinRM, RDP, MSSQL, FTP, LDAP)
-	// όπου το συγκεκριμένο secret ΔΕΝ έχει δοκιμαστεί ακόμα (ούτε VALID ούτε FAILED)!
+	// 3. Dynamically compute UNTESTED hosts (Gray Dashed Edges):
+	// Identify all hosts exposing authentication services (SSH, SMB, WinRM, RDP, MSSQL, FTP, LDAP)
+	// where this secret has NOT been tested yet (neither VALID nor FAILED).
 	if len(secretIDs) > 0 {
 		var primarySecretID string
 		for sid := range secretIDs {
@@ -666,13 +666,13 @@ func resolveParentHostForTarget(ctx context.Context, st *store.Store, targetID s
 	return nil, ""
 }
 
-// BuildAttackPathLens κατασκευάζει την Όψη 3: Καθαρή Αλυσίδα Επίθεσης (Attack Path / Kill-Chain)
-// έτοιμη για εξαγωγή PNG μέσα στο evidence/ και ενσωμάτωση στο τελικό Report!
+// BuildAttackPathLens builds Lens 3: Clean Attack Path / Kill-Chain
+// ready for PNG export into evidence/ and inclusion in the final report.
 func BuildAttackPathLens(ctx context.Context, st *store.Store, optionalHostID string) (LensGraph, error) {
 	graph := LensGraph{
 		Lens:        "attack-path",
-		Title:       "Αλυσίδα Επίθεσης (Attack Path & Compromise Chain)",
-		Description: "Απεικονίζει μόνο τα επιβεβαιωμένα/κρίσιμα βήματα από το αρχικό εύρημα ή credential μέχρι το τελικό Shell / PrivEsc.",
+		Title:       "Attack Path & Compromise Chain",
+		Description: "Visualizes only verified/critical steps from initial finding or credential to final Shell / PrivEsc.",
 		Nodes:       []GraphNode{},
 		Edges:       []GraphEdge{},
 	}
@@ -687,7 +687,7 @@ func BuildAttackPathLens(ctx context.Context, st *store.Store, optionalHostID st
 		graph.Edges = append(graph.Edges, e)
 	}
 
-	// 1. Επιλογή κόμβων HOST (είτε ο ζητούμενος, είτε όλοι οι hosts που έχουν ευρήματα/πρόσβαση).
+	// 1. Select HOST nodes (either the requested one or all hosts with findings/access).
 	hosts, err := st.ListNodesByType(ctx, model.NodeHost)
 	if err != nil {
 		return graph, err
@@ -705,7 +705,7 @@ func BuildAttackPathLens(ctx context.Context, st *store.Store, optionalHostID st
 			Badge:    acc,
 			Layer:    2,
 		}
-		// Αν έχουμε αποκτήσει πρόσβαση (USER / ADMIN / SYSTEM), προσθέτουμε τελικό κόμβο Στόχου στο Layer 4!
+		// If access has been achieved (USER / ADMIN / SYSTEM), add a terminal Goal node at Layer 4.
 		if acc != "" && acc != "NONE" {
 			goalID := "goal_" + h.ID
 			nodeMap[goalID] = GraphNode{
@@ -727,7 +727,7 @@ func BuildAttackPathLens(ctx context.Context, st *store.Store, optionalHostID st
 		}
 	}
 
-	// 2. Προσθήκη υψηλής αξίας Ευρημάτων (VERIFIED ή CRITICAL/HIGH) και Artifacts (π.χ. LinPEAS).
+	// 2. Add high-value Findings (VERIFIED or CRITICAL/HIGH) and Artifacts (e.g., LinPEAS).
 	findings, err := st.ListFindings(ctx)
 	if err == nil {
 		for _, f := range findings {
@@ -761,7 +761,7 @@ func BuildAttackPathLens(ctx context.Context, st *store.Store, optionalHostID st
 			}
 
 			if layer == 1 {
-				// Αρχικό vector -> οδηγεί στον Host!
+				// Initial vector -> leads into the Host.
 				addEd(GraphEdge{
 					ID:     f.EdgeID,
 					Source: f.FindingID,
@@ -770,7 +770,7 @@ func BuildAttackPathLens(ctx context.Context, st *store.Store, optionalHostID st
 					Kind:   "attack",
 				})
 			} else {
-				// Post-exploitation / PrivEsc πάνω στον Host -> οδηγεί προς το τελικό Goal αν υπάρχει!
+				// Post-exploitation / PrivEsc on the Host -> leads to the terminal Goal if present.
 				addEd(GraphEdge{
 					ID:     f.EdgeID,
 					Source: hostID,
@@ -792,7 +792,7 @@ func BuildAttackPathLens(ctx context.Context, st *store.Store, optionalHostID st
 		}
 	}
 
-	// 3. Προσθήκη έγκυρων Credentials / Secrets που οδήγησαν στους Hosts (Layer 1 -> Layer 2).
+	// 3. Add valid Credentials / Secrets leading into Hosts (Layer 1 -> Layer 2).
 	allEdges, _ := st.ListEdges(ctx)
 	for _, ed := range allEdges {
 		if ed.RelationType == model.RelAuthenticatesTo && ed.Status != model.StatusFalsePositive {
@@ -809,11 +809,11 @@ func BuildAttackPathLens(ctx context.Context, st *store.Store, optionalHostID st
 					badge = "CRACKED"
 				}
 				nodeMap[secNode.ID] = GraphNode{
-					ID:       secNode.ID,
-					Type:     string(secNode.Type),
-					Label:    secNode.Label,
-					Badge:    strings.ToUpper(badge),
-					Layer:    1,
+					ID:    secNode.ID,
+					Type:  string(secNode.Type),
+					Label: secNode.Label,
+					Badge: strings.ToUpper(badge),
+					Layer: 1,
 				}
 				lbl := "AUTHENTICATES_TO"
 				if svcShort != "" {
@@ -827,7 +827,7 @@ func BuildAttackPathLens(ctx context.Context, st *store.Store, optionalHostID st
 					Kind:   "valid",
 				})
 
-				// Έλεγχος αν αυτό το secret διέρρευσε από κάποιο Artifact/Endpoint (Layer 0 -> Layer 1).
+				// Check if this secret was leaked from an Artifact/Endpoint (Layer 0 -> Layer 1).
 				for _, leakEd := range allEdges {
 					if leakEd.SourceID == secNode.ID && leakEd.RelationType == model.RelLeakedFrom {
 						if leakSrc, lErr := st.GetNodeByID(ctx, leakEd.TargetID); lErr == nil {
@@ -873,7 +873,7 @@ func findHostIDForFinding(ctx context.Context, st *store.Store, findingEdgeID st
 		if hid != "" {
 			return hid
 		}
-		// Fallback στον πρώτο διαθέσιμο host αν το VHost (π.χ. Certipy CA) δεν είχε ξεχωριστή εγγραφή IP.
+		// Fall back to the first available host if the VHost (e.g., Certipy CA) has no separate IP record.
 		_ = st.DB().QueryRowContext(ctx, `SELECT id FROM nodes WHERE type = 'HOST' LIMIT 1`).Scan(&hid)
 		return hid
 	case "SERVICE":
@@ -891,13 +891,13 @@ func findHostIDForFinding(ctx context.Context, st *store.Store, findingEdgeID st
 	return ""
 }
 
-// BuildHostFocusLens κατασκευάζει την Όψη 4: Εστίαση σε συγκεκριμένο HOST (10–25 κόμβοι υψηλής σημασίας).
-// Οι θορυβώδεις λεπτομέρειες (όλα τα ports, banners, endpoints) εμφανίζονται στο δεξί Side-Panel!
+// BuildHostFocusLens builds Lens 4: Single-HOST Focus (10–25 high-signal nodes).
+// Noisy details (all ports, banners, endpoints) are shown in the right Side-Panel.
 func BuildHostFocusLens(ctx context.Context, st *store.Store, targetRef string) (LensGraph, error) {
 	graph := LensGraph{
 		Lens:        "host-focus",
-		Title:       "Εστίαση Συστήματος (Host Context Subgraph)",
-		Description: "Δείχνει VHosts, Subnets, Credentials, Artifacts και Findings του Host. Κάνε κλικ στον Host για όλα τα Ports & Endpoints στο Side-Panel.",
+		Title:       "Host Context Subgraph",
+		Description: "Shows VHosts, Subnets, Credentials, Artifacts, and Findings for this Host. Click the Host to inspect all Ports & Endpoints in the Side-Panel.",
 		Nodes:       []GraphNode{},
 		Edges:       []GraphEdge{},
 	}
@@ -917,15 +917,15 @@ func BuildHostFocusLens(ctx context.Context, st *store.Store, targetRef string) 
 		}
 	}
 	if err != nil || hostNode == nil {
-		return graph, fmt.Errorf("δεν βρέθηκε ο κόμβος %q", targetRef)
+		return graph, fmt.Errorf("node %q not found", targetRef)
 	}
 	if hostNode.Type != model.NodeHost {
-		// Αν δόθηκε VHost ή Subnet, επιστρέφουμε γενική τοπολογία ή γύρω κόμβους.
+		// If a VHost or Subnet was given, fall back to the general topology view.
 		return BuildTopologyLens(ctx, st)
 	}
 
 	graph.FocusNodeID = hostNode.ID
-	graph.Title = "Εστίαση Συστήματος: " + hostNode.Label
+	graph.Title = "Host Focus: " + hostNode.Label
 
 	nodeMap := make(map[string]GraphNode)
 	nodeMap[hostNode.ID] = GraphNode{
@@ -974,7 +974,7 @@ func BuildHostFocusLens(ctx context.Context, st *store.Store, targetRef string) 
 		}
 	}
 
-	// 2. Credentials που συνδέονται στον Host ή στις υπηρεσίες του (Layer 0)
+	// 2. Credentials authenticating to the Host or its services (Layer 0)
 	for _, ed := range allEdges {
 		_, isSvc := svcIDs[ed.TargetID]
 		if ed.TargetID != hostNode.ID && !isSvc {
@@ -1003,7 +1003,7 @@ func BuildHostFocusLens(ctx context.Context, st *store.Store, targetRef string) 
 		}
 	}
 
-	// 3. Findings του Host (Layer 2, έως 12)
+	// 3. Findings on the Host (Layer 2, up to 12)
 	findings, _ := st.ListFindings(ctx)
 	fCount := 0
 	for _, f := range findings {
@@ -1039,8 +1039,8 @@ func BuildHostFocusLens(ctx context.Context, st *store.Store, targetRef string) 
 	return graph, nil
 }
 
-// GetNodeInspectorDetail φορτώνει όλες τις λεπτομέρειες ενός κόμβου για το δεξί Side-Panel
-// (με OpSec Secret Redaction εξ ορισμού).
+// GetNodeInspectorDetail loads comprehensive details for a node in the right Side-Panel
+// (with OpSec Secret Redaction enabled by default).
 func GetNodeInspectorDetail(ctx context.Context, st *store.Store, nodeID string, includeRawSecrets bool) (*NodeDetail, error) {
 	if strings.HasPrefix(nodeID, "goal_") {
 		nodeID = strings.TrimPrefix(nodeID, "goal_")
@@ -1076,7 +1076,7 @@ func GetNodeInspectorDetail(ctx context.Context, st *store.Store, nodeID string,
 	ev, _ := st.GetEvidenceByIDOrRef(ctx, n.ID)
 	detail.Evidence = ev
 
-	// Φόρτωση άμεσων σχέσεων (ακμών) του κόμβου (εξαιρώντας τα μαζικά EXPOSES/HAS_ENDPOINT που δείχνονται ξεχωριστά στον HOST).
+	// Load direct relations (edges) for the node (excluding bulk EXPOSES/HAS_ENDPOINT shown separately on HOST).
 	relRows, rErr := st.DB().QueryContext(ctx, `
 		SELECT
 			CASE WHEN e.source_id = ? THEN '->' ELSE '<-' END AS dir,
@@ -1102,7 +1102,7 @@ func GetNodeInspectorDetail(ctx context.Context, st *store.Store, nodeID string,
 	}
 
 	if n.Type == model.NodeHost {
-		// 1. Φόρτωση όλων των Services (EXTERNAL & LOCAL_ONLY) του Host.
+		// 1. Load all Services (EXTERNAL & LOCAL_ONLY) of the Host.
 		sRows, sErr := st.DB().QueryContext(ctx, `
 			SELECT svc.id, svc.properties_json
 			FROM edges e
@@ -1135,7 +1135,7 @@ func GetNodeInspectorDetail(ctx context.Context, st *store.Store, nodeID string,
 			return detail.Services[i].Port < detail.Services[j].Port
 		})
 
-		// 2. Φόρτωση έως 25 σημαντικών Endpoints / SMB Shares του Host.
+		// 2. Load up to 25 notable Endpoints / SMB Shares of the Host.
 		for _, sid := range svcIDList {
 			epRows, epErr := st.DB().QueryContext(ctx, `
 				SELECT ep.id, ep.label, ep.properties_json
@@ -1166,7 +1166,7 @@ func GetNodeInspectorDetail(ctx context.Context, st *store.Store, nodeID string,
 			}
 		}
 
-		// 3. Φόρτωση Findings & Artifacts του Host.
+		// 3. Load Findings & Artifacts of the Host.
 		allF, _ := st.ListFindings(ctx)
 		for _, f := range allF {
 			if findHostIDForFinding(ctx, st, f.EdgeID) == n.ID {

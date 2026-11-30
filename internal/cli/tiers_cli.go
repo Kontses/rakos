@@ -15,7 +15,7 @@ import (
 
 func (a *App) cmdAddDispatcher(ctx context.Context, dbPath string, args []string) error {
 	if len(args) == 0 {
-		return errors.New("χρήση: rakos add <identity|secret|cred|access|pivot|local-port> [επιλογές]")
+		return errors.New("usage: rakos add <identity|secret|cred|access|pivot|local-port> [options]")
 	}
 	sub := strings.ToLower(args[0])
 	rest := args[1:]
@@ -32,23 +32,23 @@ func (a *App) cmdAddDispatcher(ctx context.Context, dbPath string, args []string
 	case "local-port", "localport":
 		return a.cmdAddLocalPort(ctx, dbPath, rest)
 	default:
-		return fmt.Errorf("άγνωστη υποεντολή add %q (διαθέσιμες: identity, secret, access, pivot, local-port)", sub)
+		return fmt.Errorf("unknown add subcommand %q (available: identity, secret, access, pivot, local-port)", sub)
 	}
 }
 
 func (a *App) cmdAddIdentity(ctx context.Context, dbPath string, args []string) error {
 	fs := flag.NewFlagSet("add identity", flag.ContinueOnError)
 	fs.SetOutput(a.Err)
-	user := fs.String("user", "", "username ή service account (υποχρεωτικό)")
-	scope := fs.String("scope", "local", "domain ή scope (π.χ. corp.local)")
-	spn := fs.String("spn", "", "Service Principal Name αν είναι Kerberoastable (π.χ. MSSQLSvc/db01:1433)")
-	source := fs.String("source", "manual", "πηγή εντοπισμού (π.χ. kerbrute, rid-brute, pdf-meta)")
-	note := fs.String("m", "", "σημείωση")
+	user := fs.String("user", "", "username or service account (required)")
+	scope := fs.String("scope", "local", "domain or scope (e.g. corp.local)")
+	spn := fs.String("spn", "", "Service Principal Name if Kerberoastable (e.g. MSSQLSvc/db01:1433)")
+	source := fs.String("source", "manual", "discovery source (e.g. kerbrute, rid-brute, pdf-meta)")
+	note := fs.String("m", "", "analyst note")
 	if err := fs.Parse(reorderFlagsFirst(args)); err != nil {
 		return err
 	}
 	if strings.TrimSpace(*user) == "" {
-		return errors.New("χρήση: rakos add identity --user <username> [--scope corp.local] [--spn ...] [--source kerbrute]")
+		return errors.New("usage: rakos add identity --user <username> [--scope corp.local] [--spn ...] [--source kerbrute]")
 	}
 
 	st, eng, err := openEngine(dbPath)
@@ -67,23 +67,23 @@ func (a *App) cmdAddIdentity(ctx context.Context, dbPath string, args []string) 
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(a.Out, "Καταχωρήθηκε ταυτότητα (IDENTITY) %s (%s\\%s)\n", id, *scope, *user)
+	fmt.Fprintf(a.Out, "Recorded IDENTITY %s (%s\\%s)\n", id, *scope, *user)
 	return nil
 }
 
 func (a *App) cmdAddSecret(ctx context.Context, dbPath string, args []string) error {
 	fs := flag.NewFlagSet("add secret", flag.ContinueOnError)
 	fs.SetOutput(a.Err)
-	secType := fs.String("type", "password", "τύπος (password, ntlm_hash, netntlmv2, krb5tgs, ssh_key, pfx, ccache, jwt, api_key)")
-	val := fs.String("value", "", "τιμή μυστικού ή @διαδρομή_αρχείου (π.χ. @id_rsa)")
-	secretAlias := fs.String("secret", "", "συνώνυμο του --value")
-	user := fs.String("user", "", "προαιρετικό username (συνδέει με IDENTITY μέσω BELONGS_TO)")
-	scope := fs.String("scope", "local", "domain ή scope (π.χ. corp.local)")
-	authTo := fs.String("auth-to", "", "στόχος επιτυχούς αυθεντικοποίησης (IP, node ID ή key)")
-	failedOn := fs.String("failed-on", "", "στόχος όπου η δοκιμή απέτυχε (AUTH_FAILED_ON)")
-	leakedFrom := fs.String("leaked-from", "", "πηγή διαρροής (αρχείο, endpoint ή artifact)")
-	verified := fs.Bool("verified", false, "σήμανση της ακμής AUTHENTICATES_TO ως VERIFIED")
-	note := fs.String("m", "", "σημείωση")
+	secType := fs.String("type", "password", "secret type (password, ntlm_hash, netntlmv2, krb5tgs, ssh_key, pfx, ccache, jwt, api_key)")
+	val := fs.String("value", "", "secret value or @file_path (e.g. @id_rsa)")
+	secretAlias := fs.String("secret", "", "alias for --value")
+	user := fs.String("user", "", "optional username (links to IDENTITY via BELONGS_TO)")
+	scope := fs.String("scope", "local", "domain or scope (e.g. corp.local)")
+	authTo := fs.String("auth-to", "", "target where authentication succeeded (IP, node ID, or key)")
+	failedOn := fs.String("failed-on", "", "target where authentication failed (AUTH_FAILED_ON)")
+	leakedFrom := fs.String("leaked-from", "", "leak source (file, endpoint, or artifact)")
+	verified := fs.Bool("verified", false, "mark the AUTHENTICATES_TO edge as VERIFIED")
+	note := fs.String("m", "", "analyst note")
 	if err := fs.Parse(reorderFlagsFirst(args)); err != nil {
 		return err
 	}
@@ -99,7 +99,7 @@ func (a *App) cmdAddSecret(ctx context.Context, dbPath string, args []string) er
 		}
 	}
 	if effectiveVal == "" {
-		return errors.New("χρήση: rakos add secret --type <type> --value <val_ή_@file> [--user U] [--scope S] [--auth-to T] [--failed-on T]")
+		return errors.New("usage: rakos add secret --type <type> --value <val_or_@file> [--user U] [--scope S] [--auth-to T] [--failed-on T]")
 	}
 
 	st, eng, err := openEngine(dbPath)
@@ -122,25 +122,25 @@ func (a *App) cmdAddSecret(ctx context.Context, dbPath string, args []string) er
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(a.Out, "Καταχωρήθηκε SECRET %s [type: %s, evidence: %s]\n", secID, *secType, evID)
+	fmt.Fprintf(a.Out, "Recorded SECRET %s [type: %s, evidence: %s]\n", secID, *secType, evID)
 	return nil
 }
 
 func (a *App) cmdAddAccess(ctx context.Context, dbPath string, args []string) error {
 	fs := flag.NewFlagSet("add access", flag.ContinueOnError)
 	fs.SetOutput(a.Err)
-	hostRef := fs.String("host", "", "IP ή ID του host (υποχρεωτικό)")
-	level := fs.String("level", "USER_SHELL", "επίπεδο (NONE, USER_SHELL, LOCAL_ADMIN, SYSTEM_ROOT)")
-	via := fs.String("via", "", "πρωτόκολλο/μέθοδος (ssh, winrm, rdp, webshell, smb)")
-	user := fs.String("user", "", "χρήστης του shell (π.χ. jdoe ή corp.local\\jdoe)")
-	scope := fs.String("scope", "local", "domain αν δεν περιέχεται στο --user")
-	note := fs.String("m", "", "σημείωση")
+	hostRef := fs.String("host", "", "host IP or node ID (defaults to $TARGET)")
+	level := fs.String("level", "USER_SHELL", "access level (NONE, USER_SHELL, LOCAL_ADMIN, SYSTEM_ROOT)")
+	via := fs.String("via", "", "protocol or method (ssh, winrm, rdp, webshell, smb)")
+	user := fs.String("user", "", "shell username (e.g. jdoe or corp.local\\jdoe)")
+	scope := fs.String("scope", "local", "domain if not included in --user")
+	note := fs.String("m", "", "analyst note")
 	if err := fs.Parse(reorderFlagsFirst(args)); err != nil {
 		return err
 	}
 	effHost := TargetOrEnv(*hostRef)
 	if effHost == "" {
-		return errors.New("χρήση: rakos add access [--host <ip_ή_$TARGET>] --level <USER_SHELL|LOCAL_ADMIN|SYSTEM_ROOT> [--via ssh] [--user jdoe]")
+		return errors.New("usage: rakos add access [--host <ip_or_$TARGET>] --level <USER_SHELL|LOCAL_ADMIN|SYSTEM_ROOT> [--via ssh] [--user jdoe]")
 	}
 
 	parsedScope := *scope
@@ -166,25 +166,25 @@ func (a *App) cmdAddAccess(ctx context.Context, dbPath string, args []string) er
 	}); err != nil {
 		return err
 	}
-	fmt.Fprintf(a.Out, "Καταχωρήθηκε πρόσβαση %s στον host %s\n", strings.ToUpper(*level), effHost)
+	fmt.Fprintf(a.Out, "Recorded %s access on host %s\n", strings.ToUpper(*level), effHost)
 	return nil
 }
 
 func (a *App) cmdAddPivot(ctx context.Context, dbPath string, args []string) error {
 	fs := flag.NewFlagSet("add pivot", flag.ContinueOnError)
 	fs.SetOutput(a.Err)
-	subnet := fs.String("subnet", "", "εσωτερικό υποδίκτυο CIDR (π.χ. 172.16.10.0/24)")
-	via := fs.String("via", "", "IP ή ID του dual-homed pivot host (π.χ. 10.10.10.5)")
-	tool := fs.String("tool", "ligolo-ng", "εργαλείο (ligolo-ng, chisel, ssh)")
-	iface := fs.String("interface", "", "tunnel interface (π.χ. ligolo0)")
-	proxy := fs.String("proxy", "", "SOCKS/HTTP proxy URL (π.χ. socks5://127.0.0.1:1080)")
-	note := fs.String("m", "", "σημείωση")
+	subnet := fs.String("subnet", "", "internal subnet CIDR (e.g. 172.16.10.0/24)")
+	via := fs.String("via", "", "IP or ID of the dual-homed pivot host (e.g. 10.10.10.5)")
+	tool := fs.String("tool", "ligolo-ng", "tunneling tool (ligolo-ng, chisel, ssh)")
+	iface := fs.String("interface", "", "tunnel interface (e.g. ligolo0)")
+	proxy := fs.String("proxy", "", "SOCKS/HTTP proxy URL (e.g. socks5://127.0.0.1:1080)")
+	note := fs.String("m", "", "analyst note")
 	if err := fs.Parse(reorderFlagsFirst(args)); err != nil {
 		return err
 	}
 	effVia := TargetOrEnv(*via)
 	if strings.TrimSpace(*subnet) == "" || effVia == "" {
-		return errors.New("χρήση: rakos add pivot --subnet <172.16.10.0/24> [--via <ip_ή_$TARGET>] [--tool ligolo-ng] [--interface ligolo0] [--proxy socks5://127.0.0.1:1080]")
+		return errors.New("usage: rakos add pivot --subnet <172.16.10.0/24> [--via <ip_or_$TARGET>] [--tool ligolo-ng] [--interface ligolo0] [--proxy socks5://127.0.0.1:1080]")
 	}
 
 	st, eng, err := openEngine(dbPath)
@@ -204,25 +204,25 @@ func (a *App) cmdAddPivot(ctx context.Context, dbPath string, args []string) err
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(a.Out, "Καταχωρήθηκε διαδρομή Pivot %s (%s --[REACHABLE_VIA]--> %s)\n", subID, *subnet, effVia)
+	fmt.Fprintf(a.Out, "Recorded pivot route %s (%s --[REACHABLE_VIA]--> %s)\n", subID, *subnet, effVia)
 	return nil
 }
 
 func (a *App) cmdAddLocalPort(ctx context.Context, dbPath string, args []string) error {
 	fs := flag.NewFlagSet("add local-port", flag.ContinueOnError)
 	fs.SetOutput(a.Err)
-	hostRef := fs.String("host", "", "IP ή ID του host (υποχρεωτικό)")
-	port := fs.Int("port", 0, "αριθμός πόρτας (π.χ. 3306, 8080)")
-	proto := fs.String("proto", "tcp", "πρωτόκολλο (tcp/udp)")
-	svcName := fs.String("service", "local-service", "όνομα υπηρεσίας (π.χ. mysql, http-internal)")
-	bind := fs.String("bind", "127.0.0.1", "διεύθυνση ακρόασης (π.χ. 127.0.0.1)")
-	note := fs.String("m", "", "σημείωση")
+	hostRef := fs.String("host", "", "host IP or node ID (defaults to $TARGET)")
+	port := fs.Int("port", 0, "port number (e.g. 3306, 8080)")
+	proto := fs.String("proto", "tcp", "protocol (tcp/udp)")
+	svcName := fs.String("service", "local-service", "service name (e.g. mysql, http-internal)")
+	bind := fs.String("bind", "127.0.0.1", "bind address (e.g. 127.0.0.1)")
+	note := fs.String("m", "", "analyst note")
 	if err := fs.Parse(reorderFlagsFirst(args)); err != nil {
 		return err
 	}
 	effHost := TargetOrEnv(*hostRef)
 	if effHost == "" || *port <= 0 {
-		return errors.New("χρήση: rakos add local-port [--host <ip_ή_$TARGET>] --port <port> [--service mysql] [--bind 127.0.0.1]")
+		return errors.New("usage: rakos add local-port [--host <ip_or_$TARGET>] --port <port> [--service mysql] [--bind 127.0.0.1]")
 	}
 
 	st, eng, err := openEngine(dbPath)
@@ -242,14 +242,14 @@ func (a *App) cmdAddLocalPort(ctx context.Context, dbPath string, args []string)
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(a.Out, "Καταχωρήθηκε LOCAL_ONLY υπηρεσία %s (%s:%d/%s στον %s)\n", svcID, *bind, *port, *proto, effHost)
+	fmt.Fprintf(a.Out, "Recorded LOCAL_ONLY service %s (%s:%d/%s on %s)\n", svcID, *bind, *port, *proto, effHost)
 	return nil
 }
 
 func (a *App) cmdPivots(ctx context.Context, dbPath string, args []string) error {
 	fs := flag.NewFlagSet("pivots", flag.ContinueOnError)
 	fs.SetOutput(a.Err)
-	asJSON := fs.Bool("json", false, "έξοδος σε μορφή JSON")
+	asJSON := fs.Bool("json", false, "output in JSON format")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -268,7 +268,7 @@ func (a *App) cmdPivots(ctx context.Context, dbPath string, args []string) error
 		return writeJSON(a.Out, pivots)
 	}
 	if len(pivots) == 0 {
-		fmt.Fprintln(a.Out, "Δεν υπάρχουν καταχωρημένα εσωτερικά υποδίκτυα / διαδρομές pivot.")
+		fmt.Fprintln(a.Out, "No internal subnets or pivot routes recorded.")
 		return nil
 	}
 
@@ -285,13 +285,13 @@ func (a *App) cmdPivots(ctx context.Context, dbPath string, args []string) error
 func (a *App) cmdImportNXC(ctx context.Context, dbPath string, args []string) error {
 	fs := flag.NewFlagSet("import-nxc", flag.ContinueOnError)
 	fs.SetOutput(a.Err)
-	subnet := fs.String("subnet", "", "προαιρετικό φίλτρο CIDR (π.χ. 10.10.10.0/24) για αποφυγή μόλυνσης από άλλα labs")
-	host := fs.String("host", "", "προαιρετικό φίλτρο συγκεκριμένης IP")
+	subnet := fs.String("subnet", "", "optional CIDR scope filter (e.g. 10.10.10.0/24) to avoid cross-engagement pollution")
+	host := fs.String("host", "", "optional single host IP filter")
 	if err := fs.Parse(reorderFlagsFirst(args)); err != nil {
 		return err
 	}
 	if fs.NArg() == 0 {
-		return errors.New("χρήση: rakos import-nxc <διαδρομή_προς_smb.db> [--subnet 10.10.10.0/24] [--host 10.10.10.5]")
+		return errors.New("usage: rakos import-nxc <path_to_smb.db> [--subnet 10.10.10.0/24] [--host 10.10.10.5]")
 	}
 	nxcPath := fs.Arg(0)
 
@@ -308,7 +308,7 @@ func (a *App) cmdImportNXC(ctx context.Context, dbPath string, args []string) er
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(a.Out, "Ολοκληρώθηκε το NetExec DB import (%s) -> hosts: %d, identities: %d, shares: %d [%s]\n",
+	fmt.Fprintf(a.Out, "NetExec DB import completed (%s) -> hosts: %d, identities: %d, shares: %d [%s]\n",
 		nxcPath, res.HostsImported, res.UsersImported, res.SharesImported, res.EvidenceID)
 	return nil
 }
@@ -316,15 +316,15 @@ func (a *App) cmdImportNXC(ctx context.Context, dbPath string, args []string) er
 func (a *App) cmdAttach(ctx context.Context, dbPath string, args []string) error {
 	fs := flag.NewFlagSet("attach", flag.ContinueOnError)
 	fs.SetOutput(a.Err)
-	target := fs.String("target", "", "στόχος (IP, VHost ή node ID — υποχρεωτικό)")
-	kind := fs.String("kind", "loot", "κατηγορία (linpeas, winpeas, bloodhound, config, keepass, history, flag, loot)")
-	note := fs.String("m", "", "σημείωση")
+	target := fs.String("target", "", "target (IP, VHost, or node ID — defaults to $TARGET)")
+	kind := fs.String("kind", "loot", "artifact kind (linpeas, winpeas, bloodhound, config, keepass, history, flag, loot)")
+	note := fs.String("m", "", "analyst note")
 	if err := fs.Parse(reorderFlagsFirst(args)); err != nil {
 		return err
 	}
 	effTarget := TargetOrEnv(*target)
 	if fs.NArg() == 0 || effTarget == "" {
-		return errors.New("χρήση: rakos attach <αρχείο> [--target <ip_ή_$TARGET>] [--kind linpeas|winpeas|config|keepass|flag]")
+		return errors.New("usage: rakos attach <file> [--target <ip_or_$TARGET>] [--kind linpeas|winpeas|config|keepass|flag]")
 	}
 	filePath := fs.Arg(0)
 
@@ -343,23 +343,23 @@ func (a *App) cmdAttach(ctx context.Context, dbPath string, args []string) error
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(a.Out, "Συνδέθηκε το ARTIFACT %s (%s -> %s) [evidence: %s]\n", artID, filePath, effTarget, evID)
+	fmt.Fprintf(a.Out, "Attached ARTIFACT %s (%s -> %s) [evidence: %s]\n", artID, filePath, effTarget, evID)
 	return nil
 }
 
 func (a *App) cmdPromote(ctx context.Context, dbPath string, args []string) error {
 	fs := flag.NewFlagSet("promote", flag.ContinueOnError)
 	fs.SetOutput(a.Err)
-	title := fs.String("title", "", "τίτλος επιβεβαιωμένου ευρήματος (υποχρεωτικό)")
-	category := fs.String("category", "PRIVESC", "κατηγορία (PRIVESC, AD_ABUSE, VULN, MISCONFIG)")
-	severity := fs.String("severity", "high", "κρισιμότητα (info, low, medium, high, critical)")
-	target := fs.String("target", "", "προαιρετική παράκαμψη στόχου (αλλιώς εντοπίζεται αυτόματα από το ARTIFACT)")
-	details := fs.String("d", "", "τεχνικές λεπτομέρειες / εντολές αναπαραγωγής")
+	title := fs.String("title", "", "verified finding title (required)")
+	category := fs.String("category", "PRIVESC", "category (PRIVESC, AD_ABUSE, VULN, MISCONFIG)")
+	severity := fs.String("severity", "high", "severity (info, low, medium, high, critical)")
+	target := fs.String("target", "", "optional target override (otherwise inferred from the ARTIFACT node)")
+	details := fs.String("d", "", "technical details / reproduction steps")
 	if err := fs.Parse(reorderFlagsFirst(args)); err != nil {
 		return err
 	}
 	if fs.NArg() == 0 || strings.TrimSpace(*title) == "" {
-		return errors.New("χρήση: rakos promote <artifact_id_ή_filename> --title \"<τίτλος>\" [--category PRIVESC] [--severity high] [-d \"...\"]")
+		return errors.New("usage: rakos promote <artifact_id_or_filename> --title \"<title>\" [--category PRIVESC] [--severity high] [-d \"...\"]")
 	}
 	artRef := fs.Arg(0)
 
@@ -380,7 +380,7 @@ func (a *App) cmdPromote(ctx context.Context, dbPath string, args []string) erro
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(a.Out, "Προήχθη το artifact %q σε εύρημα %s [%s / VERIFIED] με πλήρη μεταφορά SHA-256 provenance.\n",
+	fmt.Fprintf(a.Out, "Promoted artifact %q to finding %s [%s / VERIFIED] with full SHA-256 provenance.\n",
 		artRef, findID, strings.ToUpper(*category))
 	return nil
 }

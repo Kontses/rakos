@@ -32,7 +32,7 @@ func TestMCPStdioSessionEndToEnd(t *testing.T) {
 	dbPath := filepath.Join(tmpDir, "engagement.db")
 	fixturesDir := filepath.Join("..", "..", "testdata", "fixtures")
 
-	// Προσθήκη ενός credential στη βάση ώστε να ελεγχθεί το OpSec Secret Redaction μέσω MCP.
+	// Seed a credential in the database to verify OpSec secret redaction over MCP.
 	st, err := store.Open(dbPath)
 	if err != nil {
 		t.Fatal(err)
@@ -73,7 +73,7 @@ func TestMCPStdioSessionEndToEnd(t *testing.T) {
 	}
 	_ = st.Close()
 
-	// Κατασκευή αλληλουχίας μηνυμάτων MCP (newline-delimited JSON-RPC 2.0).
+	// Build sequence of MCP messages (newline-delimited JSON-RPC 2.0).
 	requests := []any{
 		map[string]any{
 			"jsonrpc": "2.0",
@@ -83,7 +83,7 @@ func TestMCPStdioSessionEndToEnd(t *testing.T) {
 				"protocolVersion": "2024-11-05",
 			},
 		},
-		// Notification χωρίς ID -> ΔΕΝ πρέπει να παράγει απάντηση!
+		// Notification without ID -> MUST NOT produce a response.
 		map[string]any{
 			"jsonrpc": "2.0",
 			"method":  "notifications/initialized",
@@ -165,19 +165,19 @@ func TestMCPStdioSessionEndToEnd(t *testing.T) {
 		IncludeRawSecrets: false,
 	})
 	if err := srv.Serve(context.Background(), &inBuf, &outBuf); err != nil {
-		t.Fatalf("Serve απέτυχε: %v", err)
+		t.Fatalf("Serve failed: %v", err)
 	}
 
-	// Αυστηρός έλεγχος OpSec: Το καθαρό μυστικό ΔΕΝ επιτρέπεται να εμφανίζεται πουθενά στο MCP output!
+	// Strict OpSec check: plaintext secret MUST NEVER appear anywhere in MCP output.
 	fullOutput := outBuf.String()
 	if strings.Contains(fullOutput, "TopSecretPass#2026") {
-		t.Fatalf("ΔΙΑΡΡΟΗ SECRET ΣΤΟ MCP OUTPUT: %s", fullOutput)
+		t.Fatalf("SECRET LEAKED IN MCP OUTPUT: %s", fullOutput)
 	}
 	if !strings.Contains(fullOutput, "[REDACTED:") {
-		t.Fatalf("αναμενόταν [REDACTED:...] στο MCP output: %s", fullOutput)
+		t.Fatalf("expected [REDACTED:...] in MCP output: %s", fullOutput)
 	}
 
-	// Ανάγνωση των 7 απαντήσεων (το notification χωρίς ID δεν παράγει απάντηση).
+	// Read all 7 responses (the notification without ID produces no response).
 	responses := make(map[int]rpcOut)
 	scanner := bufio.NewScanner(&outBuf)
 	for scanner.Scan() {
@@ -187,38 +187,38 @@ func TestMCPStdioSessionEndToEnd(t *testing.T) {
 		}
 		var ro rpcOut
 		if err := json.Unmarshal([]byte(line), &ro); err != nil {
-			t.Fatalf("μη έγκυρη γραμμή JSON-RPC απάντησης: %v (%s)", err, line)
+			t.Fatalf("invalid JSON-RPC response line: %v (%s)", err, line)
 		}
 		if ro.Error != nil {
-			t.Fatalf("JSON-RPC error στο id=%d: %+v", ro.ID, ro.Error)
+			t.Fatalf("JSON-RPC error on id=%d: %+v", ro.ID, ro.Error)
 		}
 		responses[ro.ID] = ro
 	}
 	if len(responses) != 7 {
-		t.Fatalf("αναμένονταν ακριβώς 7 απαντήσεις (χωρίς απάντηση στο notification), λήφθηκαν %d", len(responses))
+		t.Fatalf("expected exactly 7 responses (excluding notification), got %d", len(responses))
 	}
 
-	// Έλεγχος ότι το tools/list επιστρέφει και τα 8 εργαλεία.
+	// Verify that tools/list returns all 8 tools.
 	var listRes struct {
 		Tools []mcp.ToolDefinition `json:"tools"`
 	}
 	if err := json.Unmarshal(responses[2].Result, &listRes); err != nil || len(listRes.Tools) != 8 {
-		t.Fatalf("αναμένονταν 8 MCP tools στο tools/list, βρέθηκαν %d (err=%v)", len(listRes.Tools), err)
+		t.Fatalf("expected 8 MCP tools in tools/list, got %d (err=%v)", len(listRes.Tools), err)
 	}
 
-	// Έλεγχος ότι το record_analyst_observation κατέγραψε το εύρημα και μπορούμε να ανακτήσουμε το evidence του!
+	// Verify that record_analyst_observation persisted the finding and its provenance is retrievable.
 	var obsCall mcp.CallToolResult
 	if err := json.Unmarshal(responses[7].Result, &obsCall); err != nil || obsCall.IsError {
-		t.Fatalf("αποτυχία record_analyst_observation: %+v (err=%v)", obsCall, err)
+		t.Fatalf("record_analyst_observation failed: %+v (err=%v)", obsCall, err)
 	}
 	var obsPayload map[string]string
 	_ = json.Unmarshal([]byte(obsCall.Content[0].Text), &obsPayload)
 	findingID := obsPayload["finding_id"]
 	if findingID == "" {
-		t.Fatalf("έλειπε το finding_id από την απάντηση του add_note: %+v", obsPayload)
+		t.Fatalf("missing finding_id in add_note response: %+v", obsPayload)
 	}
 
-	// Δοκιμή Content-Length framing με κλήση get_evidence_by_id!
+	// Test Content-Length framing via get_evidence_by_id.
 	evReqBody, _ := json.Marshal(map[string]any{
 		"jsonrpc": "2.0",
 		"id":      99,
@@ -231,9 +231,9 @@ func TestMCPStdioSessionEndToEnd(t *testing.T) {
 	framedReq := fmt.Sprintf("Content-Length: %d\r\n\r\n%s", len(evReqBody), string(evReqBody))
 	var framedOut bytes.Buffer
 	if err := srv.Serve(context.Background(), strings.NewReader(framedReq), &framedOut); err != nil {
-		t.Fatalf("Serve με Content-Length απέτυχε: %v", err)
+		t.Fatalf("Serve with Content-Length failed: %v", err)
 	}
 	if !strings.HasPrefix(framedOut.String(), "Content-Length:") || !strings.Contains(framedOut.String(), "mcp_agent") {
-		t.Fatalf("μη αναμενόμενη απάντηση στο get_evidence_by_id: %s", framedOut.String())
+		t.Fatalf("unexpected response from get_evidence_by_id: %s", framedOut.String())
 	}
 }

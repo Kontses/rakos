@@ -34,7 +34,7 @@ type certipyTemplate struct {
 	Vulnerabilities        map[string]string `json:"[!] Vulnerabilities"`
 }
 
-// LooksLikeCertipyJSON ελέγχει αν ένα JSON αντικείμενο προέρχεται από `certipy find -json`.
+// LooksLikeCertipyJSON reports whether a JSON object originates from `certipy find -json`.
 func LooksLikeCertipyJSON(raw []byte) bool {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 || trimmed[0] != '{' || !json.Valid(trimmed) {
@@ -49,23 +49,23 @@ func LooksLikeCertipyJSON(raw []byte) bool {
 	return hasCAs || hasTemplates
 }
 
-// Parse μετατρέπει έξοδο `certipy find -json` σε κόμβους VHOST (CAs) και FINDING με category=AD_ABUSE (ESC1–ESC15).
+// Parse converts `certipy find -json` output into VHOST (CA) and FINDING nodes with category=AD_ABUSE (ESC1-ESC15).
 func Parse(raw []byte, _ model.SourceMeta) ([]model.GraphMutation, error) {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 {
-		return nil, errors.New("κενό αρχείο Certipy JSON")
+		return nil, errors.New("empty Certipy JSON file")
 	}
 
 	var doc certipyOutput
 	if err := json.Unmarshal(trimmed, &doc); err != nil {
-		return nil, fmt.Errorf("αποτυχία Certipy JSON unmarshal: %w", err)
+		return nil, fmt.Errorf("Certipy JSON unmarshal failed: %w", err)
 	}
 
 	var mut model.GraphMutation
 	seenNodes := make(map[string]bool)
 	caKeyByName := make(map[string]string)
 
-	// 1. Επεξεργασία Certificate Authorities (CAs).
+	// 1. Process Certificate Authorities (CAs).
 	for _, caKey := range sortedMapKeys(doc.CertificateAuthorities) {
 		ca := doc.CertificateAuthorities[caKey]
 		dns := canon.NormalizeFQDN(ca.DNSName)
@@ -121,7 +121,7 @@ func Parse(raw []byte, _ model.SourceMeta) ([]model.GraphMutation, error) {
 		}
 	}
 
-	// 2. Επεξεργασία Ευάλωτων Certificate Templates (ESC1, ESC2, ESC3, ESC4, ESC9, ESC13, ESC15 κ.λπ.).
+	// 2. Process vulnerable Certificate Templates (ESC1, ESC2, ESC3, ESC4, ESC9, ESC13, ESC15, etc.).
 	for _, tplIdx := range sortedMapKeys(doc.CertificateTemplates) {
 		tpl := doc.CertificateTemplates[tplIdx]
 		if len(tpl.Vulnerabilities) == 0 {
@@ -138,7 +138,7 @@ func Parse(raw []byte, _ model.SourceMeta) ([]model.GraphMutation, error) {
 			}
 		}
 		if anchorKey == "" {
-			// Fallback αν το JSON δεν περιείχε το αντίστοιχο CA αντικείμενο.
+			// Fallback if the JSON did not include the corresponding CA entry.
 			fallbackCA := "adcs.local"
 			if len(tpl.CertificateAuthorities) > 0 && tpl.CertificateAuthorities[0] != "" {
 				fallbackCA = strings.ToLower(strings.ReplaceAll(tpl.CertificateAuthorities[0], " ", "-"))

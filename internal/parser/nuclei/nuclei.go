@@ -35,10 +35,10 @@ type nucleiInfo struct {
 	Tags        []string `json:"tags"`
 }
 
-// Parse διαβάζει γραμμές Nuclei JSONL (-jsonl) και παράγει κόμβους HOST, VHOST, SERVICE, ENDPOINT και FINDING.
+// Parse reads Nuclei JSONL (-jsonl) lines and produces HOST, VHOST, SERVICE, ENDPOINT, and FINDING nodes.
 func Parse(raw []byte, _ model.SourceMeta) ([]model.GraphMutation, error) {
 	scanner := bufio.NewScanner(bytes.NewReader(raw))
-	// Αύξηση buffer στα 4MB για εγγραφές Nuclei που περιέχουν μεγάλα HTTP responses/extractions.
+	// Increase scanner buffer to 4MB to handle Nuclei records with large HTTP responses/extractions.
 	scanner.Buffer(make([]byte, 64*1024), 4*1024*1024)
 
 	var mutations []model.GraphMutation
@@ -53,7 +53,7 @@ func Parse(raw []byte, _ model.SourceMeta) ([]model.GraphMutation, error) {
 
 		var rec nucleiRecord
 		if err := json.Unmarshal(line, &rec); err != nil {
-			return nil, fmt.Errorf("μη έγκυρο Nuclei JSONL στη γραμμή %d: %w", lineNum, err)
+			return nil, fmt.Errorf("invalid Nuclei JSONL at line %d: %w", lineNum, err)
 		}
 		if rec.TemplateID == "" {
 			continue
@@ -64,7 +64,7 @@ func Parse(raw []byte, _ model.SourceMeta) ([]model.GraphMutation, error) {
 	}
 
 	if err := scanner.Err(); err != nil {
-		return nil, fmt.Errorf("σφάλμα ανάγνωσης Nuclei JSONL: %w", err)
+		return nil, fmt.Errorf("error reading Nuclei JSONL: %w", err)
 	}
 
 	return mutations, nil
@@ -131,7 +131,7 @@ func buildMutationFromRecord(rec nucleiRecord) model.GraphMutation {
 		serviceOwnerLabel = fqdn
 	}
 
-	// Προσδιορισμός κόμβου-στόχου στον οποίο θα κρεμαστεί το FINDING.
+	// Determine the target anchor node to attach the FINDING to.
 	findingAnchorKey := serviceOwnerKey
 
 	if serviceOwnerKey != "" && parsedPort > 0 {
@@ -174,7 +174,7 @@ func buildMutationFromRecord(rec nucleiRecord) model.GraphMutation {
 		}
 		findingAnchorKey = svcKey
 
-		// Αν πρόκειται για HTTP/HTTPS εύρημα σε συγκεκριμένο endpoint path, δημιουργούμε και το ENDPOINT!
+		// If this is an HTTP/HTTPS finding on a specific endpoint path, create the ENDPOINT node as well.
 		if hasHTTPPath {
 			hostForEP := fqdn
 			if hostForEP == "" {

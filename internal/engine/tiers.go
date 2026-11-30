@@ -16,7 +16,7 @@ import (
 	"github.com/Kontses/rakos/internal/model"
 )
 
-// IdentitySpec περιγράφει τα στοιχεία μιας ταυτότητας (χρήστης, SPN, computer account).
+// IdentitySpec describes an identity (user, SPN, or computer account).
 type IdentitySpec struct {
 	Scope    string
 	Username string
@@ -25,7 +25,7 @@ type IdentitySpec struct {
 	Notes    string
 }
 
-// SecretSpec περιγράφει ένα μυστικό (password, hash, ticket, SSH key, PFX, JWT, API key).
+// SecretSpec describes a secret (password, hash, ticket, SSH key, PFX, JWT, API key).
 type SecretSpec struct {
 	SecretType string
 	Value      string
@@ -38,7 +38,7 @@ type SecretSpec struct {
 	Notes      string
 }
 
-// AccessSpec περιγράφει ενεργή πρόσβαση/shell σε έναν κόμβο HOST.
+// AccessSpec describes active shell/access on a HOST node.
 type AccessSpec struct {
 	HostRef  string
 	Level    string // NONE, USER_SHELL, LOCAL_ADMIN, SYSTEM_ROOT
@@ -48,17 +48,17 @@ type AccessSpec struct {
 	Notes    string
 }
 
-// PivotSpec περιγράφει διαδρομή δικτυακού pivoting προς εσωτερικό υποδίκτυο (SUBNET).
+// PivotSpec describes a network pivot route to an internal subnet (SUBNET).
 type PivotSpec struct {
 	SubnetCIDR string
 	ViaHostRef string
 	Tool       string // ligolo-ng, chisel, ssh
-	Interface  string // π.χ. ligolo0
-	ProxyURL   string // π.χ. socks5://127.0.0.1:1080
+	Interface  string // e.g., ligolo0
+	ProxyURL   string // e.g., socks5://127.0.0.1:1080
 	Notes      string
 }
 
-// LocalPortSpec περιγράφει εσωτερική υπηρεσία που ακούει μόνο τοπικά (π.χ. 127.0.0.1:3306).
+// LocalPortSpec describes an internal service bound only locally (e.g., 127.0.0.1:3306).
 type LocalPortSpec struct {
 	HostRef     string
 	Port        int
@@ -68,7 +68,7 @@ type LocalPortSpec struct {
 	Notes       string
 }
 
-// AttachSpec περιγράφει επισύναψη raw αρχείου πειστηρίου (LinPEAS, WinPEAS, .kdbx, .env, HTB flag).
+// AttachSpec describes attaching a raw evidence/loot file (LinPEAS, WinPEAS, .kdbx, .env, HTB flag).
 type AttachSpec struct {
 	FilePath  string
 	TargetRef string
@@ -76,7 +76,7 @@ type AttachSpec struct {
 	Notes     string
 }
 
-// PromoteSpec περιγράφει προαγωγή ενός ARTIFACT σε τεκμηριωμένο εύρημα FINDING με αυτόματη μεταφορά SHA-256 provenance.
+// PromoteSpec describes promoting an ARTIFACT to a documented FINDING with automatic SHA-256 provenance transfer.
 type PromoteSpec struct {
 	ArtifactRef string
 	TargetRef   string
@@ -86,11 +86,11 @@ type PromoteSpec struct {
 	Details     string
 }
 
-// AddIdentity καταχωρεί κόμβο IDENTITY (ακόμα και χωρίς γνωστό κωδικό, π.χ. από Kerbrute).
+// AddIdentity registers an IDENTITY node (even without a known secret, e.g., from Kerbrute).
 func (e *Engine) AddIdentity(ctx context.Context, spec IdentitySpec) (string, error) {
 	user := strings.TrimSpace(spec.Username)
 	if user == "" {
-		return "", errors.New("απαιτείται username για την καταχώριση IDENTITY")
+		return "", errors.New("username is required to register an IDENTITY")
 	}
 	scope := strings.TrimSpace(spec.Scope)
 	if scope == "" {
@@ -136,12 +136,12 @@ func (e *Engine) AddIdentity(ctx context.Context, spec IdentitySpec) (string, er
 	return n.ID, nil
 }
 
-// AddSecret καταχωρεί κόμβο SECRET, τον συνδέει προαιρετικά με IDENTITY (BELONGS_TO),
-// πηγή διαρροής (LEAKED_FROM), έγκυρο στόχο (AUTHENTICATES_TO) ή αποτυχημένο στόχο (AUTH_FAILED_ON).
+// AddSecret registers a SECRET node and optionally links it to an IDENTITY (BELONGS_TO),
+// a leak source (LEAKED_FROM), a valid target (AUTHENTICATES_TO), or a failed target (AUTH_FAILED_ON).
 func (e *Engine) AddSecret(ctx context.Context, spec SecretSpec) (string, string, error) {
 	val := strings.TrimSpace(spec.Value)
 	if val == "" {
-		return "", "", errors.New("απαιτείται τιμή μυστικού (secret value)")
+		return "", "", errors.New("secret value is required")
 	}
 	sType := strings.ToLower(strings.TrimSpace(spec.SecretType))
 	if sType == "" {
@@ -264,10 +264,10 @@ func (e *Engine) AddSecret(ctx context.Context, spec SecretSpec) (string, string
 	return secNode.ID, res.EvidenceID, nil
 }
 
-// AddAccess καταγράφει το επίπεδο πρόσβασης/shell σε έναν HOST και προαιρετικά την ακμή IDENTITY --[HAS_ACCESS]--> HOST.
+// AddAccess records the shell/access level on a HOST and optionally creates an IDENTITY --[HAS_ACCESS]--> HOST edge.
 func (e *Engine) AddAccess(ctx context.Context, spec AccessSpec) error {
 	if strings.TrimSpace(spec.HostRef) == "" || strings.TrimSpace(spec.Level) == "" {
-		return errors.New("απαιτούνται host και level")
+		return errors.New("host and level are required")
 	}
 
 	var mut model.GraphMutation
@@ -318,15 +318,15 @@ func (e *Engine) AddAccess(ctx context.Context, spec AccessSpec) error {
 	return e.SetHostAccessLevel(ctx, hostKey, upperLvl)
 }
 
-// AddPivotRoute καταχωρεί κόμβο SUBNET και ακμή SUBNET --[REACHABLE_VIA]--> HOST,
-// συνδέοντας αυτόματα όλους τους υπάρχοντες κόμβους HOST που ανήκουν στο CIDR.
+// AddPivotRoute registers a SUBNET node and a SUBNET --[REACHABLE_VIA]--> HOST edge,
+// automatically linking all existing HOST nodes that belong to the CIDR.
 func (e *Engine) AddPivotRoute(ctx context.Context, spec PivotSpec) (string, error) {
 	subKey, normCIDR, err := canon.SubnetKey(spec.SubnetCIDR)
 	if err != nil {
 		return "", err
 	}
 	if strings.TrimSpace(spec.ViaHostRef) == "" {
-		return "", errors.New("απαιτείται ο gateway host (--via)")
+		return "", errors.New("gateway host (--via) is required")
 	}
 
 	var mut model.GraphMutation
@@ -377,10 +377,10 @@ func (e *Engine) AddPivotRoute(ctx context.Context, spec PivotSpec) (string, err
 	return subNode.ID, nil
 }
 
-// AddLocalPort καταχωρεί υπηρεσία που ακούει μόνο τοπικά στον host (π.χ. 127.0.0.1:3306, exposure=LOCAL_ONLY).
+// AddLocalPort registers a loopback-bound service on the host (e.g., 127.0.0.1:3306, exposure=LOCAL_ONLY).
 func (e *Engine) AddLocalPort(ctx context.Context, spec LocalPortSpec) (string, error) {
 	if strings.TrimSpace(spec.HostRef) == "" || spec.Port <= 0 {
-		return "", errors.New("απαιτούνται έγκυρο host και port > 0")
+		return "", errors.New("valid host and port > 0 are required")
 	}
 	proto := strings.ToLower(defaultIfEmpty(spec.Proto, "tcp"))
 	bindAddr := defaultIfEmpty(spec.BindAddr, "127.0.0.1")
@@ -430,15 +430,15 @@ func (e *Engine) AddLocalPort(ctx context.Context, spec LocalPortSpec) (string, 
 	return n.ID, nil
 }
 
-// AttachArtifact υπολογίζει το SHA-256 ενός αρχείου (LinPEAS, WinPEAS, .kdbx, .env, HTB flag)
-// και το συνδέει ως κόμβο ARTIFACT + Evidence πάνω στον στόχο (Tier 3 Ingestion).
+// AttachArtifact computes the SHA-256 of a file (LinPEAS, WinPEAS, .kdbx, .env, HTB flag)
+// and links it as an ARTIFACT node + Evidence record on the target (Tier 3 Ingestion).
 func (e *Engine) AttachArtifact(ctx context.Context, spec AttachSpec) (string, string, error) {
 	if strings.TrimSpace(spec.FilePath) == "" || strings.TrimSpace(spec.TargetRef) == "" {
-		return "", "", errors.New("απαιτούνται διαδρομή αρχείου και στόχος (--target)")
+		return "", "", errors.New("file path and target (--target) are required")
 	}
 	raw, err := os.ReadFile(spec.FilePath)
 	if err != nil {
-		return "", "", fmt.Errorf("ανάγνωση αρχείου %s: %w", spec.FilePath, err)
+		return "", "", fmt.Errorf("read file %s: %w", spec.FilePath, err)
 	}
 
 	sum := sha256.Sum256(raw)
@@ -495,11 +495,11 @@ func (e *Engine) AttachArtifact(ctx context.Context, spec AttachSpec) (string, s
 	return artNode.ID, evID, nil
 }
 
-// PromoteArtifactToFinding προάγει ένα συνδεδεμένο ARTIFACT (π.χ. LinPEAS output) σε εύρημα FINDING
-// μεταφέροντας αυτόματα τα SHA-256 evidence records του ARTIFACT πάνω στο νέο εύρημα!
+// PromoteArtifactToFinding promotes a linked ARTIFACT (e.g., LinPEAS output) to a FINDING,
+// automatically copying the ARTIFACT's SHA-256 evidence records onto the new finding.
 func (e *Engine) PromoteArtifactToFinding(ctx context.Context, spec PromoteSpec) (string, error) {
 	if strings.TrimSpace(spec.ArtifactRef) == "" || strings.TrimSpace(spec.Title) == "" {
-		return "", errors.New("απαιτούνται αναφορά artifact και τίτλος ευρήματος (--title)")
+		return "", errors.New("artifact reference and finding title (--title) are required")
 	}
 
 	artID, artKey, err := e.resolveArtifactNode(ctx, spec.ArtifactRef)
@@ -515,7 +515,7 @@ func (e *Engine) PromoteArtifactToFinding(ctx context.Context, spec PromoteSpec)
 			return "", err
 		}
 	} else {
-		// Αυτόματος εντοπισμός του γονικού κόμβου (π.χ. HOST) από την ακμή HAS_ARTIFACT!
+		// Automatically detect the parent node (e.g., HOST) from the HAS_ARTIFACT edge.
 		err = e.store.DB().QueryRowContext(ctx, `
 			SELECT p.canonical_key
 			FROM edges ed
@@ -524,7 +524,7 @@ func (e *Engine) PromoteArtifactToFinding(ctx context.Context, spec PromoteSpec)
 			LIMIT 1
 		`, artID).Scan(&targetKey)
 		if err != nil {
-			return "", fmt.Errorf("δεν βρέθηκε συνδεδεμένος στόχος για το artifact %q (δώσε ρητά --target)", spec.ArtifactRef)
+			return "", fmt.Errorf("no linked target found for artifact %q (specify --target explicitly)", spec.ArtifactRef)
 		}
 	}
 
@@ -579,7 +579,7 @@ func (e *Engine) PromoteArtifactToFinding(ctx context.Context, spec PromoteSpec)
 		return "", err
 	}
 
-	// Αντιγραφή όλων των SHA-256 evidence records του ARTIFACT πάνω στην ακμή HAS_FINDING του νέου ευρήματος!
+	// Copy all SHA-256 evidence records of the ARTIFACT onto the new finding's HAS_FINDING edge.
 	ts := normalizeTimestamp(time.Now().UTC())
 	_, _ = e.store.DB().ExecContext(ctx, `
 		INSERT OR IGNORE INTO edge_evidence (edge_id, evidence_id, observed_at)
@@ -597,7 +597,7 @@ func (e *Engine) resolveArtifactNode(ctx context.Context, ref string) (string, s
 	trimmed := strings.TrimSpace(ref)
 	var id, key string
 
-	// 1. Έλεγχος με ID ή canonical_key.
+	// 1. Match by ID or canonical_key.
 	err := e.store.DB().QueryRowContext(ctx,
 		`SELECT id, canonical_key FROM nodes WHERE type = 'ARTIFACT' AND (id = ? OR canonical_key = ?) LIMIT 1`,
 		trimmed, trimmed,
@@ -606,7 +606,7 @@ func (e *Engine) resolveArtifactNode(ctx context.Context, ref string) (string, s
 		return id, key, nil
 	}
 
-	// 2. Έλεγχος με path ή filename μέσα στο properties_json!
+	// 2. Match by path or filename inside properties_json.
 	cleanSlash := filepath.ToSlash(trimmed)
 	base := filepath.Base(trimmed)
 	err = e.store.DB().QueryRowContext(ctx, `
@@ -619,7 +619,7 @@ func (e *Engine) resolveArtifactNode(ctx context.Context, ref string) (string, s
 		return id, key, nil
 	}
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", "", fmt.Errorf("δεν βρέθηκε ARTIFACT που να ταιριάζει με %q", ref)
+		return "", "", fmt.Errorf("no ARTIFACT found matching %q", ref)
 	}
 	return "", "", err
 }
@@ -653,7 +653,7 @@ func (e *Engine) ensureNodeForTargetRef(ctx context.Context, mut *model.GraphMut
 		})
 		return resolvedKey, nil
 	}
-	return "", fmt.Errorf("ο στόχος %q δεν βρέθηκε στη βάση", rawRef)
+	return "", fmt.Errorf("target %q not found in database", rawRef)
 }
 
 func (e *Engine) ensureArtifactOrTargetRef(ctx context.Context, mut *model.GraphMutation, rawRef string) string {

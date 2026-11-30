@@ -9,11 +9,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/fsnotify/fsnotify"
 	"github.com/Kontses/rakos/internal/ingest"
+	"github.com/fsnotify/fsnotify"
 )
 
-// Config παραμετροποιεί τη λειτουργία του παθητικού Directory Watcher.
+// Config configures the passive directory Watcher.
 type Config struct {
 	RootDir      string
 	SettleWindow time.Duration
@@ -29,13 +29,13 @@ type pendingEntry struct {
 	waitingMoreWrites bool
 }
 
-// Watcher παρακολουθεί αναδρομικά έναν φάκελο engagement και εισάγει αρχεία μόλις σταθεροποιηθούν.
+// Watcher recursively monitors an engagement directory and ingests files once they settle.
 type Watcher struct {
 	router *ingest.Router
 	cfg    Config
 }
 
-// New δημιουργεί νέο Watcher πάνω από τον ingestion Router.
+// New creates a new Watcher backed by the ingestion Router.
 func New(router *ingest.Router, cfg Config) *Watcher {
 	if cfg.SettleWindow <= 0 {
 		cfg.SettleWindow = 750 * time.Millisecond
@@ -55,8 +55,8 @@ func New(router *ingest.Router, cfg Config) *Watcher {
 	}
 }
 
-// Run ξεκινά την αναδρομική παρακολούθηση (bootstrap scan + fsnotify loop + debounce queue)
-// και τερματίζει καθαρά όταν ακυρωθεί το context (π.χ. Ctrl+C).
+// Run starts recursive monitoring (bootstrap scan + fsnotify loop + debounce queue)
+// and shuts down cleanly when ctx is canceled (e.g. Ctrl+C).
 func (w *Watcher) Run(ctx context.Context) error {
 	fsw, err := fsnotify.NewWatcher()
 	if err != nil {
@@ -68,7 +68,7 @@ func (w *Watcher) Run(ctx context.Context) error {
 		return err
 	}
 
-	// 1. Bootstrap scan για αρχεία που προϋπήρχαν στον φάκελο.
+	// 1. Bootstrap scan for files already present in the directory.
 	initialReports, err := w.router.IngestPath(ctx, w.cfg.RootDir)
 	if err != nil && w.cfg.OnError != nil {
 		w.cfg.OnError(w.cfg.RootDir, err)
@@ -119,8 +119,8 @@ func (w *Watcher) handleFSEvent(fsw *fsnotify.Watcher, pending map[string]*pendi
 		return
 	}
 
-	// Αν δημιουργήθηκε νέος υποφάκελος, τον προσθέτουμε αναδρομικά στον watcher
-	// και βάζουμε στην ουρά τυχόν αρχεία που γράφτηκαν ήδη μέσα του.
+	// If a new subdirectory was created, add it recursively to the watcher
+	// and enqueue any files already written inside it.
 	if info.IsDir() {
 		if strings.HasPrefix(filepath.Base(cleanPath), ".") {
 			return
@@ -173,7 +173,7 @@ func (w *Watcher) processSettledFiles(ctx context.Context, pending map[string]*p
 			continue
 		}
 
-		// Έλεγχος αν το μέγεθος ή το mtime άλλαξαν από το τελευταίο check.
+		// Check whether file size or mtime changed since the last tick.
 		if info.Size() != ent.lastSize || !info.ModTime().Equal(ent.lastModTime) {
 			ent.lastSize = info.Size()
 			ent.lastModTime = info.ModTime()
@@ -193,8 +193,8 @@ func (w *Watcher) processSettledFiles(ctx context.Context, pending map[string]*p
 		rep, err := w.router.IngestFile(ctx, path)
 		if err != nil {
 			if errors.Is(err, ingest.ErrFileIncomplete) {
-				// Το αρχείο είναι ακόμα ημιτελές (π.χ. το nmap δεν έγραψε ακόμα το </nmaprun>).
-				// Περιμένουμε επόμενη εγγραφή χωρίς να σπαταλάμε CPU ή να πετάμε σφάλμα.
+				// File is still incomplete (e.g. nmap has not written </nmaprun> yet).
+				// Wait for subsequent writes without wasting CPU or raising an error.
 				ent.waitingMoreWrites = true
 				continue
 			}
