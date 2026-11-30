@@ -13,14 +13,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Kontses/SecMind/internal/engine"
-	"github.com/Kontses/SecMind/internal/model"
-	"github.com/Kontses/SecMind/internal/parser/certipy"
-	"github.com/Kontses/SecMind/internal/parser/ffuf"
-	"github.com/Kontses/SecMind/internal/parser/netexec"
-	"github.com/Kontses/SecMind/internal/parser/nmap"
-	"github.com/Kontses/SecMind/internal/parser/nuclei"
-	"github.com/Kontses/SecMind/internal/parser/potfile"
+	"github.com/Kontses/rakos/internal/engine"
+	"github.com/Kontses/rakos/internal/model"
+	"github.com/Kontses/rakos/internal/parser/certipy"
+	"github.com/Kontses/rakos/internal/parser/ffuf"
+	"github.com/Kontses/rakos/internal/parser/netexec"
+	"github.com/Kontses/rakos/internal/parser/nmap"
+	"github.com/Kontses/rakos/internal/parser/nuclei"
+	"github.com/Kontses/rakos/internal/parser/potfile"
 )
 
 var (

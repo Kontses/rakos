@@ -13,11 +13,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Kontses/SecMind/internal/canon"
-	"github.com/Kontses/SecMind/internal/engine"
-	"github.com/Kontses/SecMind/internal/model"
-	"github.com/Kontses/SecMind/internal/store"
-	"github.com/Kontses/SecMind/internal/ui"
+	"github.com/Kontses/rakos/internal/canon"
+	"github.com/Kontses/rakos/internal/engine"
+	"github.com/Kontses/rakos/internal/model"
+	"github.com/Kontses/rakos/internal/store"
+	"github.com/Kontses/rakos/internal/ui"
 )
 
 func TestGraphUILensesBlastRadiusAndEvidenceSave(t *testing.T) {
@@ -127,7 +127,7 @@ func TestGraphUILensesBlastRadiusAndEvidenceSave(t *testing.T) {
 	}
 	indexHTML, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
-	if !strings.Contains(string(indexHTML), "SecMind — Graph Explorer") || strings.Contains(string(indexHTML), "https://") {
+	if !strings.Contains(string(indexHTML), "Rakos — Graph Explorer") || strings.Contains(string(indexHTML), "https://") {
 		t.Fatalf("το index.html πρέπει να είναι 100%% offline χωρίς εξωτερικά URLs: %s", string(indexHTML))
 	}
 

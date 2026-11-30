@@ -1,12 +1,12 @@
-# SecMind — Αρχιτεκτονική Προδιαγραφή (DESIGN.md)
+# Rakos — Αρχιτεκτονική Προδιαγραφή (DESIGN.md)
 
-> **Single Source of Truth:** Αυτό το έγγραφο ορίζει τις αμετάβλητες συνθήκες (invariants), το σχήμα βάσης δεδομένων, την ενδιάμεση αναπαράσταση (IR) και τους κανόνες κανονικοποίησης του **SecMind** πριν από κάθε προσθήκη κώδικα.
+> **Single Source of Truth:** Αυτό το έγγραφο ορίζει τις αμετάβλητες συνθήκες (invariants), το σχήμα βάσης δεδομένων, την ενδιάμεση αναπαράσταση (IR) και τους κανόνες κανονικοποίησης του **Rakos** πριν από κάθε προσθήκη κώδικα.
 
 ---
 
 ## 1. Σκοπός & Φιλοσοφία
 
-Το **SecMind** είναι ένας **100% Local-First, Zero-Friction Graph State & Context Engine** για security assessments και pentests:
+Το **Rakos** είναι ένας **100% Local-First, Zero-Friction Graph State & Context Engine** για security assessments και pentests:
 * Διαβάζει παθητικά δομημένα αρχεία εξόδου εργαλείων (`XML`, `JSON`, `JSONL`) από τον φάκελο του εκάστοτε engagement.
 * Ενοποιεί τις οντότητες και τις σχέσεις τους σε **ένα φορητό αρχείο SQLite (`engagement.db`)** ανά έργο.
 * Εκθέτει καθαρά SQLite Views και CLI εντολές για τον αναλυτή, καθώς και έναν **Read-First MCP Server** για AI Agents (όπως το **Antigravity `agy` CLI με Gemini Flash** στο Kali ή τοπικό **Ollama**).
@@ -15,7 +15,7 @@
 1. Ο AI Agent καλεί μέσω MCP τα `find_coverage_gaps` ή `get_host_context`.
 2. Βλέπει τι εκκρεμεί (π.χ. ανοιχτή υπηρεσία HTTP στην πόρτα `8080` χωρίς web enumeration ή valid credential χωρίς δοκιμή πρόσβασης).
 3. Εκτελεί το κατάλληλο εργαλείο στο Kali γράφοντας δομημένο αρχείο στον φάκελο παρακολούθησης (π.χ. `ffuf ... -of json -o workspace/web/ffuf_8080.json`).
-4. Ο `secmind watch` daemon εντοπίζει το αρχείο, περιμένει να ολοκληρωθεί η εγγραφή (Settling Window) και ενημερώνει ατομικά το γράφημα.
+4. Ο `rakos watch` daemon εντοπίζει το αρχείο, περιμένει να ολοκληρωθεί η εγγραφή (Settling Window) και ενημερώνει ατομικά το γράφημα.
 5. Ο Agent λαμβάνει συμπιεσμένο context (υπογράφημα με token budget) και προχωρά στο επόμενο βήμα, ενώ τα ωμά passwords/hashes παραμένουν ασφαλή τοπικά στη SQLite (`[REDACTED]` στο MCP εξ ορισμού).
 
 ---
@@ -94,11 +94,11 @@
 ## 4. Δομή Πακέτων (Go Standard Layout)
 
 ```text
-SecMind/
+Rakos/
 ├── DESIGN.md
 ├── go.mod
 ├── cmd/
-│   └── secmind/          # CLI & MCP Server binary entrypoint
+│   └── rakos/          # CLI & MCP Server binary entrypoint
 ├── internal/
 │   ├── model/            # GraphMutation IR, Node/Edge types, State Precedence Lattice
 │   ├── canon/            # Canonicalizer (IP, VHost, URL query sorting, path parameterization)

@@ -9,8 +9,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/Kontses/SecMind/internal/model"
-	"github.com/Kontses/SecMind/internal/store"
+	"github.com/Kontses/rakos/internal/model"
+	"github.com/Kontses/rakos/internal/store"
 )
 
 // GraphNode αναπαριστά έναν κόμβο πάνω στον οπτικό καμβά (10–35 κόμβοι, μηδέν θόρυβος).
@@ -65,7 +65,18 @@ type NodeDetail struct {
 	Endpoints    []EndpointItem      `json:"endpoints,omitempty"`
 	Findings     []store.FindingRow  `json:"findings,omitempty"`
 	Artifacts    []ArtifactItem      `json:"artifacts,omitempty"`
+	Relations    []RelationItem      `json:"relations,omitempty"`
 	Evidence     []store.EvidenceRow `json:"evidence,omitempty"`
+}
+
+// RelationItem συνοψίζει μια εισερχόμενη ή εξερχόμενη ακμή ενός κόμβου στο Side-Panel.
+type RelationItem struct {
+	Direction string `json:"direction"` // "->" ή "<-"
+	Relation  string `json:"relation"`
+	PeerID    string `json:"peer_id"`
+	PeerType  string `json:"peer_type"`
+	PeerLabel string `json:"peer_label"`
+	Status    string `json:"status"`
 }
 
 // ServiceItem συνοψίζει μια υπηρεσία στο Side-Panel ενός HOST.
@@ -1064,6 +1075,31 @@ func GetNodeInspectorDetail(ctx context.Context, st *store.Store, nodeID string,
 
 	ev, _ := st.GetEvidenceByIDOrRef(ctx, n.ID)
 	detail.Evidence = ev
+
+	// Φόρτωση άμεσων σχέσεων (ακμών) του κόμβου (εξαιρώντας τα μαζικά EXPOSES/HAS_ENDPOINT που δείχνονται ξεχωριστά στον HOST).
+	relRows, rErr := st.DB().QueryContext(ctx, `
+		SELECT
+			CASE WHEN e.source_id = ? THEN '->' ELSE '<-' END AS dir,
+			e.relation_type,
+			peer.id,
+			peer.type,
+			peer.label,
+			e.status
+		FROM edges e
+		JOIN nodes peer ON peer.id = (CASE WHEN e.source_id = ? THEN e.target_id ELSE e.source_id END)
+		WHERE (e.source_id = ? OR e.target_id = ?)
+		  AND NOT (? = 'HOST' AND e.relation_type = 'EXPOSES')
+		LIMIT 25
+	`, n.ID, n.ID, n.ID, n.ID, string(n.Type))
+	if rErr == nil {
+		for relRows.Next() {
+			var ri RelationItem
+			if relRows.Scan(&ri.Direction, &ri.Relation, &ri.PeerID, &ri.PeerType, &ri.PeerLabel, &ri.Status) == nil {
+				detail.Relations = append(detail.Relations, ri)
+			}
+		}
+		relRows.Close()
+	}
 
 	if n.Type == model.NodeHost {
 		// 1. Φόρτωση όλων των Services (EXTERNAL & LOCAL_ONLY) του Host.

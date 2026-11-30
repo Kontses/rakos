@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0f172a"/>
+      <stop offset="100%" stop-color="#1e293b"/>
+    </linearGradient>
+    <linearGradient id="edgeGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#38bdf8"/>
+      <stop offset="100%" stop-color="#10b981"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="112" height="112" rx="26" fill="url(#bgGrad)" stroke="#334155" stroke-width="3"/>
+  <!-- Graph Edges -->
+  <line x1="36" y1="64" x2="68" y2="34" stroke="url(#edgeGrad)" stroke-width="5" stroke-linecap="round"/>
+  <line x1="36" y1="64" x2="68" y2="94" stroke="url(#edgeGrad)" stroke-width="5" stroke-linecap="round"/>
+  <line x1="68" y1="34" x2="96" y2="64" stroke="#38bdf8" stroke-width="4" stroke-dasharray="6 5" stroke-linecap="round"/>
+  <line x1="68" y1="94" x2="96" y2="64" stroke="#10b981" stroke-width="5" stroke-linecap="round"/>
+  <!-- Graph Nodes -->
+  <circle cx="36" cy="64" r="11" fill="#3b82f6" stroke="#0f172a" stroke-width="3"/>
+  <circle cx="68" cy="34" r="10" fill="#eab308" stroke="#0f172a" stroke-width="3"/>
+  <circle cx="68" cy="94" r="10" fill="#14b8a6" stroke="#0f172a" stroke-width="3"/>
+  <circle cx="96" cy="64" r="12" fill="#10b981" stroke="#0f172a" stroke-width="3"/>
+</svg>

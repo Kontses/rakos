@@ -1,0 +1,81 @@
+.TH RAKOS 1 "November 2026" "Rakos v0.6.0" "User Commands"
+.SH NAME
+rakos \- local-first graph state and context engine for penetration testing
+.SH SYNOPSIS
+.B rakos
+[\fB\-\-db\fR \fIpath\fR]
+.I command
+[\fIoptions\fR]
+.SH DESCRIPTION
+.B Rakos
+is a single-binary, local-first property-graph state and context engine for security assessments and penetration tests.
+It passively ingests structured tool outputs into a portable SQLite WAL database (\fBengagement.db\fR), correlates hosts, virtual hosts, internal subnets, credentials, and findings without LLM hallucinations, and exposes both an MCP server for AI agents and an optional offline Graph UI.
+.SH METHODOLOGY (3-TIER INGESTION)
+.TP
+.B Tier 1 (Auto-Ingest)
+Deterministic parsers for Nmap XML (\fB\-oA\fR / \fB\-oX\fR), ffuf JSON (\fB\-of json\fR), Nuclei JSONL (\fB\-jsonl\fR), NetExec logs & scoped SQLite databases, Certipy ADCS JSON, and Hashcat/John potfiles (automatic O(1) hash-to-cleartext upgrade).
+.TP
+.B Tier 2 (Micro-CLI)
+Fast one-line commands (\fBrakos add\fR) for identities, secrets, shell access levels, internal 127.0.0.1 ports, and Ligolo/Chisel/SOCKS pivot routes.
+.TP
+.B Tier 3 (Raw Artifacts & Promotion)
+Attach raw files such as LinPEAS, WinPEAS, configs, or flags with SHA-256 provenance (\fBrakos attach\fR) and promote confirmed vectors into verified findings (\fBrakos promote\fR).
+.SH COMMANDS
+.TP
+.B init [\fIdir\fR] [\-\-agy]
+Initialize engagement workspace (\fBrecon/\fR, \fBexploits/\fR, \fBloot/\fR, \fBevidence/\fR), \fBengagement.db\fR, and optional Antigravity AI skill.
+.TP
+.B ingest \fIfile_or_dir\fR
+Deterministically parse and ingest a structured scan file or directory recursively.
+.TP
+.B import\-nxc \fIdb_path\fR [\-\-subnet \fICIDR\fR] [\-\-host \fIIP\fR]
+Safely import hosts, users, and shares read-only from a NetExec SQLite database filtered to the current scope.
+.TP
+.B watch [\fIdir\fR] [\-\-settle \fI750ms\fR] [\-\-ui]
+Passively watch workspace directories using debounce settling windows and ingest files automatically.
+.TP
+.B ui [\-\-port \fI8484\fR] [\-\-open]
+Start the optional, offline Query-First Graph Explorer UI bound to \fB127.0.0.1\fR (Topology, Credential Blast Radius, Attack Path, and Side-Panel Inspector).
+.TP
+.B mcp [\-\-include\-raw\-secrets]
+Start the JSON-RPC 2.0 Model Context Protocol server over stdio (secrets are redacted by default).
+.TP
+.B status | hosts | pivots | findings | creds | gaps
+Inspect graph statistics, host inventory, active pivot tunnels, categorized findings, credentials, and coverage gaps / unexploited pivots. All support \fB\-\-json\fR.
+.TP
+.B trace [\fItarget\fR] [\-\-hops \fI2\fR] [\-\-max\-nodes \fI40\fR]
+Extract a cycle-safe, priority-scored subgraph around a target host, VHost, or node ID.
+.TP
+.B add <identity|secret|access|pivot|local\-port> [\fIflags\fR]
+Record manual discoveries, shell sessions, internal ports, or subnet pivot routes.
+.TP
+.B attach \fIfile\fR [\-\-target \fIIP\fR] [\-\-kind \fItype\fR]
+Attach a raw artifact file to a target node with SHA-256 evidence tracking.
+.TP
+.B promote \fIartifact\fR \-\-title \fI"..."\fR [\-\-category \fIPRIVESC\fR]
+Promote an attached artifact into a VERIFIED finding preserving its SHA-256 provenance chain.
+.TP
+.B verify | fp | oos \fIid\fR [\-m \fI"note"\fR]
+Lock a finding or edge at Rank 3 of the State Precedence Lattice (\fBVERIFIED\fR, \fBFALSE_POSITIVE\fR, \fBOUT_OF_SCOPE\fR) so re-scans never overwrite analyst triage.
+.TP
+.B export [\-o \fIreport.md\fR] [\-\-verified\-only]
+Export a GitHub-Flavored Markdown assessment report backed by SHA-256 evidence manifests.
+.SH ENVIRONMENT
+.TP
+.B RAKOS_DB
+Explicit path to the active SQLite database. If unset, Rakos searches \fB./engagement.db\fR, walks up parent directories, and falls back to \fB~/Targets/$TARGET/engagement.db\fR.
+.TP
+.B TARGET
+Default target IP or hostname used automatically when \fB\-\-target\fR or \fB\-\-host\fR is omitted.
+.SH EXAMPLES
+.nf
+rakos init ./10.10.10.5 \-\-agy
+rakos watch .
+nmap \-sC \-sV \-oA recon/initial 10.10.10.5
+rakos gaps
+rakos add pivot \-\-subnet 172.16.10.0/24 \-\-via 10.10.10.5 \-\-interface ligolo0
+rakos ui \-\-open
+rakos export \-o report.md
+.fi
+.SH SEE ALSO
+Run \fBrakos help <command>\fR or \fBrakos <command> \-\-help\fR for detailed subcommand flags.

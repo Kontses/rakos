@@ -1,4 +1,4 @@
-# Αυτόματο script εγκατάστασης του SecMind για Windows 11 (PowerShell)
+# Αυτόματο script εγκατάστασης του Rakos για Windows 11 (PowerShell)
 $ErrorActionPreference = "Stop"
 
 Write-Host "[*] Έλεγχος Go toolchain..."
@@ -19,13 +19,13 @@ $env:CGO_ENABLED = "0"
 Write-Host "[*] Αυτόματη λήψη εξαρτήσεων Go (go.mod / go.sum)..."
 go mod download
 
-Write-Host "[*] Μεταγλώττιση secmind.exe..."
+Write-Host "[*] Μεταγλώττιση rakos.exe..."
 New-Item -ItemType Directory -Force -Path "dist" | Out-Null
-go build -trimpath -ldflags="-s -w" -o "dist\secmind.exe" .\cmd\secmind
+go build -trimpath -ldflags="-s -w" -o "dist\rakos.exe" .\cmd\rakos
 
-$installDir = Join-Path $env:LOCALAPPDATA "Programs\SecMind"
+$installDir = Join-Path $env:LOCALAPPDATA "Programs\Rakos"
 New-Item -ItemType Directory -Force -Path $installDir | Out-Null
-Copy-Item -Force "dist\secmind.exe" (Join-Path $installDir "secmind.exe")
+Copy-Item -Force "dist\rakos.exe" (Join-Path $installDir "rakos.exe")
 
 $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
 if ($userPath -notlike "*$installDir*") {
@@ -34,4 +34,4 @@ if ($userPath -notlike "*$installDir*") {
 }
 
 Write-Host "[+] Η εγκατάσταση ολοκληρώθηκε επιτυχώς!"
-& (Join-Path $installDir "secmind.exe") version
+& (Join-Path $installDir "rakos.exe") version

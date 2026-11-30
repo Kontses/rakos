@@ -16,21 +16,21 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/Kontses/SecMind/internal/canon"
-	"github.com/Kontses/SecMind/internal/engine"
-	"github.com/Kontses/SecMind/internal/ingest"
-	"github.com/Kontses/SecMind/internal/mcp"
-	"github.com/Kontses/SecMind/internal/model"
-	"github.com/Kontses/SecMind/internal/report"
-	"github.com/Kontses/SecMind/internal/store"
-	"github.com/Kontses/SecMind/internal/ui"
-	"github.com/Kontses/SecMind/internal/watcher"
+	"github.com/Kontses/rakos/internal/canon"
+	"github.com/Kontses/rakos/internal/engine"
+	"github.com/Kontses/rakos/internal/ingest"
+	"github.com/Kontses/rakos/internal/mcp"
+	"github.com/Kontses/rakos/internal/model"
+	"github.com/Kontses/rakos/internal/report"
+	"github.com/Kontses/rakos/internal/store"
+	"github.com/Kontses/rakos/internal/ui"
+	"github.com/Kontses/rakos/internal/watcher"
 )
 
-// Version είναι η τρέχουσα έκδοση του εκτελέσιμου SecMind.
+// Version είναι η τρέχουσα έκδοση του εκτελέσιμου Rakos.
 const Version = "0.6.0"
 
-// App εκτελεί τις εντολές γραμμής εντολών του SecMind.
+// App εκτελεί τις εντολές γραμμής εντολών του Rakos.
 type App struct {
 	In  io.Reader
 	Out io.Writer
@@ -56,7 +56,7 @@ func (a *App) Run(ctx context.Context, args []string) error {
 	dbPath := explicitDB
 	if dbPath == "" {
 		if sub == "init" {
-			dbPath = strings.TrimSpace(os.Getenv("SECMIND_DB"))
+			dbPath = strings.TrimSpace(os.Getenv("RAKOS_DB"))
 			if dbPath == "" {
 				dbPath = "engagement.db"
 			}
@@ -67,11 +67,30 @@ func (a *App) Run(ctx context.Context, args []string) error {
 
 	switch sub {
 	case "help", "-h", "--help":
+		if len(subArgs) > 0 {
+			a.printSubcommandHelp(subArgs[0])
+			return nil
+		}
 		a.printUsage()
 		return nil
+	case "man":
+		_, err := io.WriteString(a.Out, ManPageRoff)
+		return err
 	case "version", "-v", "--version":
-		fmt.Fprintf(a.Out, "secmind v%s (Local Graph-Based State & Context Engine)\n", Version)
+		fmt.Fprintf(a.Out, "rakos v%s (Local Graph-Based State & Context Engine)\n", Version)
 		return nil
+	}
+
+	// Αν δόθηκε -h ή --help σε οποιαδήποτε υποεντολή (π.χ. `rakos add --help`), εμφανίζουμε τη βοήθειά της με exit 0!
+	if hasHelpFlag(subArgs) {
+		if a.printSubcommandHelp(sub) {
+			return nil
+		}
+		a.printUsage()
+		return nil
+	}
+
+	switch sub {
 	case "init":
 		return a.cmdInit(ctx, dbPath, subArgs)
 	case "ingest":
@@ -121,7 +140,7 @@ func (a *App) Run(ctx context.Context, args []string) error {
 	case "mcp":
 		return a.cmdMCP(ctx, dbPath, subArgs)
 	default:
-		return fmt.Errorf("άγνωστη εντολή %q (τρέξε 'secmind help' για οδηγίες)", sub)
+		return fmt.Errorf("άγνωστη εντολή %q (τρέξε 'rakos help' για οδηγίες)", sub)
 	}
 }
 
@@ -156,7 +175,7 @@ func openEngine(dbPath string) (*store.Store, *engine.Engine, error) {
 func (a *App) cmdInit(ctx context.Context, dbPath string, args []string) error {
 	fs := flag.NewFlagSet("init", flag.ContinueOnError)
 	fs.SetOutput(a.Err)
-	withAgy := fs.Bool("agy", false, "δημιουργία Antigravity Skill (.agents/skills/secmind-pentest/SKILL.md)")
+	withAgy := fs.Bool("agy", false, "δημιουργία Antigravity Skill (.agents/skills/rakos-pentest/SKILL.md)")
 	if err := fs.Parse(reorderFlagsFirst(args)); err != nil {
 		return err
 	}
@@ -174,7 +193,7 @@ func (a *App) cmdInit(ctx context.Context, dbPath string, args []string) error {
 	}
 
 	if *withAgy {
-		skillDir := filepath.Join(targetDir, ".agents", "skills", "secmind-pentest")
+		skillDir := filepath.Join(targetDir, ".agents", "skills", "rakos-pentest")
 		if err := os.MkdirAll(skillDir, 0o755); err != nil {
 			return fmt.Errorf("δημιουργία φακέλου agy skill: %w", err)
 		}
@@ -185,7 +204,7 @@ func (a *App) cmdInit(ctx context.Context, dbPath string, args []string) error {
 	}
 
 	effectiveDB := dbPath
-	if targetDir != "." && dbPath == "engagement.db" && os.Getenv("SECMIND_DB") == "" {
+	if targetDir != "." && dbPath == "engagement.db" && os.Getenv("RAKOS_DB") == "" {
 		effectiveDB = filepath.Join(targetDir, "engagement.db")
 	}
 
@@ -203,7 +222,7 @@ func (a *App) cmdInit(ctx context.Context, dbPath string, args []string) error {
 	fmt.Fprintf(a.Out, "Αρχικοποιήθηκε το workspace στο %s\n", filepath.Clean(targetDir))
 	fmt.Fprintf(a.Out, "  Φάκελοι : recon/, exploits/, loot/, evidence/\n")
 	if *withAgy {
-		fmt.Fprintf(a.Out, "  AI Skill: .agents/skills/secmind-pentest/SKILL.md\n")
+		fmt.Fprintf(a.Out, "  AI Skill: .agents/skills/rakos-pentest/SKILL.md\n")
 	}
 	fmt.Fprintf(a.Out, "  Βάση    : %s (κόμβοι: %d, ακμές: %d)\n", effectiveDB, stats.TotalNodes, stats.TotalEdges)
 	return nil
@@ -211,7 +230,7 @@ func (a *App) cmdInit(ctx context.Context, dbPath string, args []string) error {
 
 func (a *App) cmdIngest(ctx context.Context, dbPath string, args []string) error {
 	if len(args) == 0 {
-		return errors.New("χρήση: secmind ingest <αρχείο_ή_φάκελος>")
+		return errors.New("χρήση: rakos ingest <αρχείο_ή_φάκελος>")
 	}
 	target := args[0]
 
@@ -304,10 +323,10 @@ func (a *App) cmdWatch(ctx context.Context, dbPath string, args []string) error 
 				fmt.Fprintf(a.Err, "[!] σφάλμα Graph UI: %v\n", uErr)
 			}
 		}()
-		fmt.Fprintf(a.Out, "SecMind Graph UI ενεργό στο http://%s\n", uiAddr)
+		fmt.Fprintf(a.Out, "Rakos Graph UI ενεργό στο http://%s\n", uiAddr)
 	}
 
-	fmt.Fprintf(a.Out, "SecMind Watcher ενεργός στο %q (βάση: %s, settle: %s). Πάτησε Ctrl+C για τερματισμό.\n",
+	fmt.Fprintf(a.Out, "Rakos Watcher ενεργός στο %q (βάση: %s, settle: %s). Πάτησε Ctrl+C για τερματισμό.\n",
 		filepath.Clean(watchDir), dbPath, settle.String())
 	return w.Run(sigCtx)
 }
@@ -335,7 +354,7 @@ func (a *App) cmdStatus(ctx context.Context, dbPath string, args []string) error
 		return writeJSON(a.Out, stats)
 	}
 
-	fmt.Fprintf(a.Out, "=== SecMind Κατάσταση Γραφήματος (%s) ===\n", dbPath)
+	fmt.Fprintf(a.Out, "=== Rakos Κατάσταση Γραφήματος (%s) ===\n", dbPath)
 	fmt.Fprintf(a.Out, "Σύνολο Κόμβων     : %d\n", stats.TotalNodes)
 	for _, k := range sortedKeys(stats.NodesByType) {
 		fmt.Fprintf(a.Out, "  - %-14s: %d\n", k, stats.NodesByType[k])
@@ -532,7 +551,7 @@ func (a *App) cmdSetStatus(ctx context.Context, dbPath string, status model.Edge
 		return err
 	}
 	if fs.NArg() == 0 {
-		return fmt.Errorf("χρήση: secmind %s <finding_id_ή_edge_id> [-m \"σημείωση\"]", strings.ToLower(string(status)))
+		return fmt.Errorf("χρήση: rakos %s <finding_id_ή_edge_id> [-m \"σημείωση\"]", strings.ToLower(string(status)))
 	}
 	targetID := fs.Arg(0)
 
@@ -573,7 +592,7 @@ func (a *App) cmdNote(ctx context.Context, dbPath string, args []string) error {
 	}
 	effTarget := TargetOrEnv(*target)
 	if effTarget == "" || strings.TrimSpace(*title) == "" {
-		return errors.New("χρήση: secmind note [--target <ip_ή_$TARGET>] --title \"<τίτλος>\" [--category VULN|PRIVESC|AD_ABUSE] [--severity high] [-d \"λεπτομέρειες\"]")
+		return errors.New("χρήση: rakos note [--target <ip_ή_$TARGET>] --title \"<τίτλος>\" [--category VULN|PRIVESC|AD_ABUSE] [--severity high] [-d \"λεπτομέρειες\"]")
 	}
 
 	st, eng, err := openEngine(dbPath)
@@ -633,7 +652,7 @@ func (a *App) cmdNote(ctx context.Context, dbPath string, args []string) error {
 
 func (a *App) cmdHostAction(ctx context.Context, dbPath string, args []string) error {
 	if len(args) == 0 {
-		return errors.New("χρήση: secmind host <set-access|merge> ...")
+		return errors.New("χρήση: rakos host <set-access|merge> ...")
 	}
 	st, eng, err := openEngine(dbPath)
 	if err != nil {
@@ -652,7 +671,7 @@ func (a *App) cmdHostAction(ctx context.Context, dbPath string, args []string) e
 			level = args[1]
 		}
 		if hostRef == "" || level == "" {
-			return errors.New("χρήση: secmind host set-access [<ip_ή_$TARGET>] <NONE|USER_SHELL|LOCAL_ADMIN|SYSTEM_ROOT>")
+			return errors.New("χρήση: rakos host set-access [<ip_ή_$TARGET>] <NONE|USER_SHELL|LOCAL_ADMIN|SYSTEM_ROOT>")
 		}
 		if err := eng.SetHostAccessLevel(ctx, hostRef, level); err != nil {
 			return err
@@ -662,7 +681,7 @@ func (a *App) cmdHostAction(ctx context.Context, dbPath string, args []string) e
 
 	case "merge":
 		if len(args) < 3 {
-			return errors.New("χρήση: secmind host merge <κύρια_ip> <δευτερεύουσα_ip>")
+			return errors.New("χρήση: rakos host merge <κύρια_ip> <δευτερεύουσα_ip>")
 		}
 		primKey, err := eng.ResolveTargetKey(ctx, args[1])
 		if err != nil {
@@ -700,7 +719,7 @@ func (a *App) cmdTrace(ctx context.Context, dbPath string, args []string) error 
 		rawTarget = TargetOrEnv("")
 	}
 	if rawTarget == "" {
-		return errors.New("χρήση: secmind trace [<ip_ή_$TARGET>] [--hops 2] [--max-nodes 40] [--json]")
+		return errors.New("χρήση: rakos trace [<ip_ή_$TARGET>] [--hops 2] [--max-nodes 40] [--json]")
 	}
 
 	st, eng, err := openEngine(dbPath)
@@ -801,7 +820,7 @@ func ensureArtifactOrNode(
 	return artKey, nil
 }
 
-// reorderFlagsFirst επιτρέπει flags μετά τα positional ορίσματα (π.χ. `secmind verify find_123 -m "ok"`).
+// reorderFlagsFirst επιτρέπει flags μετά τα positional ορίσματα (π.χ. `rakos verify find_123 -m "ok"`).
 func reorderFlagsFirst(args []string) []string {
 	var flagsPart []string
 	var posPart []string
@@ -920,10 +939,10 @@ func minInt(a, b int) int {
 }
 
 func (a *App) printUsage() {
-	fmt.Fprintln(a.Out, `SecMind — Local Graph-Based State & Context Engine (v0.6.0)
+	fmt.Fprintln(a.Out, `Rakos — Local Graph-Based State & Context Engine (v0.6.0)
 
 Χρήση:
-  secmind [--db engagement.db] <εντολή> [επιλογές]
+  rakos [--db engagement.db] <εντολή> [επιλογές]
 
 Tier 1 — Αυτόματη Εισαγωγή, AI Server & Προαιρετικό Graph UI:
   init [dir] [--agy]             Δημιουργία φακέλων engagement, βάσης & (προαιρετικά) Agy Skill

@@ -1,0 +1,12 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Rakos
+GenericName=Pentest Graph State Engine
+Comment=Local-First Graph State, Context Engine & Attack Path Explorer
+Exec=rakos ui --open
+Icon=rakos
+Terminal=true
+Categories=Security;Network;System;X-Kali-Reporting-Tools;
+Keywords=pentest;graph;nmap;bloodhound;pivot;credentials;mcp;rakos;
+StartupNotify=false

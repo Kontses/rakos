@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Kontses/SecMind/internal/model"
-	"github.com/Kontses/SecMind/internal/store"
+	"github.com/Kontses/rakos/internal/model"
+	"github.com/Kontses/rakos/internal/store"
 )
 
 // Options καθορίζει τις παραμέτρους εξαγωγής της Markdown αναφοράς.
@@ -25,7 +25,7 @@ type Options struct {
 func GenerateMarkdown(ctx context.Context, st *store.Store, opts Options) (string, error) {
 	title := strings.TrimSpace(opts.Title)
 	if title == "" {
-		title = "SecMind — Αναφορά Αξιολόγησης Ασφαλείας (Security Assessment Report)"
+		title = "Rakos — Αναφορά Αξιολόγησης Ασφαλείας (Security Assessment Report)"
 	}
 	genTime := opts.GeneratedAt
 	if genTime.IsZero() {

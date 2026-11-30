@@ -7,12 +7,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Kontses/SecMind/internal/engine"
-	"github.com/Kontses/SecMind/internal/ingest"
-	"github.com/Kontses/SecMind/internal/model"
-	"github.com/Kontses/SecMind/internal/parser/netexec"
-	"github.com/Kontses/SecMind/internal/report"
-	"github.com/Kontses/SecMind/internal/store"
+	"github.com/Kontses/rakos/internal/engine"
+	"github.com/Kontses/rakos/internal/ingest"
+	"github.com/Kontses/rakos/internal/model"
+	"github.com/Kontses/rakos/internal/parser/netexec"
+	"github.com/Kontses/rakos/internal/report"
+	"github.com/Kontses/rakos/internal/store"
 )
 
 func TestNetExecCorrelationAndMarkdownReportProvenance(t *testing.T) {

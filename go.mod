@@ -1,4 +1,4 @@
-module github.com/Kontses/SecMind
+module github.com/Kontses/rakos
 
 go 1.27.4
 

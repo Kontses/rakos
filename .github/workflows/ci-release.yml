@@ -31,15 +31,15 @@ jobs:
       - name: Build static binaries (Linux amd64/arm64 & Windows amd64)
         run: |
           mkdir -p dist
-          GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o dist/secmind-linux-amd64 ./cmd/secmind
-          GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o dist/secmind-linux-arm64 ./cmd/secmind
-          GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o dist/secmind-windows-amd64.exe ./cmd/secmind
+          GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o dist/rakos-linux-amd64 ./cmd/rakos
+          GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o dist/rakos-linux-arm64 ./cmd/rakos
+          GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o dist/rakos-windows-amd64.exe ./cmd/rakos
           sha256sum dist/* > dist/SHA256SUMS.txt
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: secmind-binaries
+          name: rakos-binaries
           path: dist/*
 
       - name: Publish GitHub Release on version tags

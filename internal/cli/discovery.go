@@ -7,13 +7,13 @@ import (
 )
 
 // DiscoverDBPath επιλύει έξυπνα τη διαδρομή της engagement.db όταν δεν δόθηκε ρητά --db:
-// 1. $SECMIND_DB (αν έχει οριστεί)
+// 1. $RAKOS_DB (αν έχει οριστεί)
 // 2. ./engagement.db στον τρέχοντα φάκελο ($PWD)
 // 3. Git-style Walk-Up στους γονικούς φακέλους (π.χ. όταν βρίσκεσαι μέσα στο recon/ ή exploits/)
 // 4. ~/Targets/$TARGET/engagement.db (αν υπάρχει ενεργό $TARGET στο Kali Zsh setup!)
 // 5. Fallback σε "engagement.db" στον τρέχοντα φάκελο.
 func DiscoverDBPath(startDir string) string {
-	if envDB := strings.TrimSpace(os.Getenv("SECMIND_DB")); envDB != "" {
+	if envDB := strings.TrimSpace(os.Getenv("RAKOS_DB")); envDB != "" {
 		return envDB
 	}
 
@@ -52,7 +52,7 @@ func DiscoverDBPath(startDir string) string {
 
 	// 3. Fallback στο ~/Targets/$TARGET/engagement.db αν υπάρχει ορισμένο $TARGET.
 	if targetEnv := strings.TrimSpace(os.Getenv("TARGET")); targetEnv != "" && cleanHome != "" {
-		targetsRoot := strings.TrimSpace(os.Getenv("SECMIND_TARGETS_DIR"))
+		targetsRoot := strings.TrimSpace(os.Getenv("RAKOS_TARGETS_DIR"))
 		if targetsRoot == "" {
 			targetsRoot = filepath.Join(cleanHome, "Targets")
 		}

@@ -2,7 +2,7 @@ package model
 
 import "time"
 
-// NodeType ορίζει τους επιτρεπτούς τύπους κόμβων στο γράφημα του SecMind (Ontology v2).
+// NodeType ορίζει τους επιτρεπτούς τύπους κόμβων στο γράφημα του Rakos (Ontology v2).
 type NodeType string
 
 const (

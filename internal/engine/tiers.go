@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Kontses/SecMind/internal/canon"
-	"github.com/Kontses/SecMind/internal/model"
+	"github.com/Kontses/rakos/internal/canon"
+	"github.com/Kontses/rakos/internal/model"
 )
 
 // IdentitySpec περιγράφει τα στοιχεία μιας ταυτότητας (χρήστης, SPN, computer account).

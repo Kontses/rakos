@@ -1,18 +1,18 @@
 package cli
 
-// AgySkillMarkdown είναι το ενσωματωμένο πρότυπο SKILL.md που γράφει το `secmind init --agy`
-// στο `.agents/skills/secmind-pentest/SKILL.md` ώστε το Antigravity (agy) στο Kali να φορτώνει αυτόματα τη ροή εργασίας.
+// AgySkillMarkdown είναι το ενσωματωμένο πρότυπο SKILL.md που γράφει το `rakos init --agy`
+// στο `.agents/skills/rakos-pentest/SKILL.md` ώστε το Antigravity (agy) στο Kali να φορτώνει αυτόματα τη ροή εργασίας.
 const AgySkillMarkdown = `---
-name: secmind-pentest
+name: rakos-pentest
 description: >-
-  Graph-driven penetration testing and security assessment workflow powered by SecMind MCP.
+  Graph-driven penetration testing and security assessment workflow powered by Rakos MCP.
   Activate whenever conducting network/web/AD recon, enumeration, vulnerability scanning,
   credential correlation, or coverage gap analysis in a Kali engagement workspace.
 ---
 
-# SecMind Graph-Driven Pentest Workflow
+# Rakos Graph-Driven Pentest Workflow
 
-You have access to the **SecMind** local graph state & context engine via the ` + "`secmind`" + ` MCP server (and the ` + "`secmind`" + ` CLI).
+You have access to the **Rakos** local graph state & context engine via the ` + "`rakos`" + ` MCP server (and the ` + "`rakos`" + ` CLI).
 
 ## Mandatory Loop
 1. Call ` + "`get_engagement_overview`" + ` and ` + "`find_coverage_gaps`" + ` first to see hosts, VHosts, pivot opportunities, and untested services.

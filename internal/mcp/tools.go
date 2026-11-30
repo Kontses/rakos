@@ -8,12 +8,12 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/Kontses/SecMind/internal/canon"
-	"github.com/Kontses/SecMind/internal/engine"
-	"github.com/Kontses/SecMind/internal/ingest"
-	"github.com/Kontses/SecMind/internal/model"
-	"github.com/Kontses/SecMind/internal/report"
-	"github.com/Kontses/SecMind/internal/store"
+	"github.com/Kontses/rakos/internal/canon"
+	"github.com/Kontses/rakos/internal/engine"
+	"github.com/Kontses/rakos/internal/ingest"
+	"github.com/Kontses/rakos/internal/model"
+	"github.com/Kontses/rakos/internal/report"
+	"github.com/Kontses/rakos/internal/store"
 )
 
 func (s *Server) resolveDBPath(args map[string]any) string {
@@ -29,7 +29,7 @@ func (s *Server) resolveDBPath(args map[string]any) string {
 }
 
 func discoverMCPDBPath() string {
-	if envDB := strings.TrimSpace(os.Getenv("SECMIND_DB")); envDB != "" {
+	if envDB := strings.TrimSpace(os.Getenv("RAKOS_DB")); envDB != "" {
 		return envDB
 	}
 	homeDir, _ := os.UserHomeDir()
@@ -55,7 +55,7 @@ func discoverMCPDBPath() string {
 		}
 	}
 	if targetEnv := strings.TrimSpace(os.Getenv("TARGET")); targetEnv != "" && cleanHome != "" {
-		targetsRoot := strings.TrimSpace(os.Getenv("SECMIND_TARGETS_DIR"))
+		targetsRoot := strings.TrimSpace(os.Getenv("RAKOS_TARGETS_DIR"))
 		if targetsRoot == "" {
 			targetsRoot = filepath.Join(cleanHome, "Targets")
 		}

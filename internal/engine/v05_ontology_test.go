@@ -8,13 +8,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Kontses/SecMind/internal/engine"
-	"github.com/Kontses/SecMind/internal/importer/nxcdb"
-	"github.com/Kontses/SecMind/internal/ingest"
-	"github.com/Kontses/SecMind/internal/model"
-	"github.com/Kontses/SecMind/internal/parser/netexec"
-	"github.com/Kontses/SecMind/internal/parser/potfile"
-	"github.com/Kontses/SecMind/internal/report"
+	"github.com/Kontses/rakos/internal/engine"
+	"github.com/Kontses/rakos/internal/importer/nxcdb"
+	"github.com/Kontses/rakos/internal/ingest"
+	"github.com/Kontses/rakos/internal/model"
+	"github.com/Kontses/rakos/internal/parser/netexec"
+	"github.com/Kontses/rakos/internal/parser/potfile"
+	"github.com/Kontses/rakos/internal/report"
 	_ "modernc.org/sqlite"
 )
 
@@ -190,7 +190,7 @@ func TestV05CertipyScopedNXCDBPivotsAndArtifactPromotion(t *testing.T) {
 
 	// 5. Έλεγχος τελικού Markdown Report για Pivots, Categories (AD_ABUSE, PRIVESC) & LinPEAS SHA-256 provenance!
 	md, err := report.GenerateMarkdown(ctx, st, report.Options{
-		Title: "SecMind v0.5.0 Full Ontology Verification",
+		Title: "Rakos v0.5.0 Full Ontology Verification",
 	})
 	if err != nil {
 		t.Fatal(err)

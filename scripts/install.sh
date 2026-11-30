@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Αυτόματο script εγκατάστασης του SecMind για Kali Linux / Debian / Ubuntu / Linux
+# Αυτόματο script εγκατάστασης του Rakos για Kali Linux / Debian / Ubuntu / Linux
 set -euo pipefail
 
 echo "[*] Έλεγχος προαπαιτουμένων (Go toolchain)..."
@@ -22,25 +22,54 @@ export CGO_ENABLED=0
 echo "[*] Αυτόματη λήψη εξαρτήσεων Go (go.mod / go.sum)..."
 go mod download
 
-echo "[*] Μεταγλώττιση αυτόνομου εκτελέσιμου (secmind)..."
+echo "[*] Μεταγλώττιση αυτόνομου εκτελέσιμου (rakos)..."
 mkdir -p dist
-go build -trimpath -ldflags="-s -w" -o dist/secmind ./cmd/secmind
+go build -trimpath -ldflags="-s -w" -o dist/rakos ./cmd/rakos
 
 INSTALL_DIR="/usr/local/bin"
 if [ -w "$INSTALL_DIR" ]; then
-    cp dist/secmind "$INSTALL_DIR/secmind"
-    chmod +x "$INSTALL_DIR/secmind"
+    cp dist/rakos "$INSTALL_DIR/rakos"
+    chmod +x "$INSTALL_DIR/rakos"
 elif command -v sudo >/dev/null 2>&1; then
-    echo "[*] Τοποθέτηση του secmind στο /usr/local/bin/secmind..."
-    sudo cp dist/secmind "$INSTALL_DIR/secmind"
-    sudo chmod +x "$INSTALL_DIR/secmind"
+    echo "[*] Τοποθέτηση του rakos στο /usr/local/bin/rakos..."
+    sudo cp dist/rakos "$INSTALL_DIR/rakos"
+    sudo chmod +x "$INSTALL_DIR/rakos"
 else
     INSTALL_DIR="$HOME/.local/bin"
     mkdir -p "$INSTALL_DIR"
-    cp dist/secmind "$INSTALL_DIR/secmind"
-    chmod +x "$INSTALL_DIR/secmind"
-    echo "[!] Προστέθηκε στο $INSTALL_DIR/secmind (βεβαιώσου ότι το $INSTALL_DIR είναι στο PATH σου)."
+    cp dist/rakos "$INSTALL_DIR/rakos"
+    chmod +x "$INSTALL_DIR/rakos"
+    echo "[!] Προστέθηκε στο $INSTALL_DIR/rakos (βεβαιώσου ότι το $INSTALL_DIR είναι στο PATH σου)."
 fi
 
 echo "[+] Η εγκατάσταση ολοκληρώθηκε επιτυχώς!"
-"$INSTALL_DIR/secmind" version
+if [ -f "man/rakos.1" ] && command -v gzip >/dev/null 2>&1; then
+    MAN_DIR="/usr/local/share/man/man1"
+    if [ -w "/usr/local/share/man" ]; then
+        mkdir -p "$MAN_DIR"
+        gzip -c man/rakos.1 > "$MAN_DIR/rakos.1.gz"
+    elif command -v sudo >/dev/null 2>&1; then
+        sudo mkdir -p "$MAN_DIR"
+        gzip -c man/rakos.1 | sudo tee "$MAN_DIR/rakos.1.gz" >/dev/null
+        if command -v mandb >/dev/null 2>&1; then
+            sudo mandb -q || true
+        fi
+    fi
+    echo "[+] Εγκαταστάθηκε και η σελίδα εγχειριδίου: man rakos"
+fi
+
+# Εγκατάσταση εικονιδίου & Kali Menu launcher (.desktop) αν υπάρχει γραφικό περιβάλλον Linux
+if [ -f "assets/rakos.svg" ] && [ -f "integrations/kali/rakos.desktop" ] && [ -d "/usr/share/applications" ]; then
+    if command -v sudo >/dev/null 2>&1; then
+        sudo mkdir -p /usr/share/icons/hicolor/scalable/apps /usr/share/pixmaps
+        sudo cp assets/rakos.svg /usr/share/icons/hicolor/scalable/apps/rakos.svg
+        sudo cp assets/rakos.svg /usr/share/pixmaps/rakos.svg
+        sudo cp integrations/kali/rakos.desktop /usr/share/applications/rakos.desktop
+        if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+            sudo gtk-update-icon-cache -f -t /usr/share/icons/hicolor >/dev/null 2>&1 || true
+        fi
+        echo "[+] Προστέθηκε το εικονίδιο και η συντόμευση Rakos στο μενού εφαρμογών του Kali!"
+    fi
+fi
+
+"$INSTALL_DIR/rakos" version

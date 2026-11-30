@@ -1,4 +1,4 @@
-// SecMind Offline Graph Explorer — Query-First Layered SVG DAG & Side-Panel Inspector
+// Rakos Offline Graph Explorer — Query-First Layered SVG DAG, Per-Node Dragging & Inspector
 (function () {
   "use strict";
 
@@ -11,12 +11,23 @@
     currentLens: "",
     currentGraph: null,
     selectedNodeId: null,
+    posById: new Map(),
+    customPositions: new Map(),
+    edgesGroupEl: null,
     panX: 60,
     panY: 60,
     scale: 1,
-    isDragging: false,
-    dragStartX: 0,
-    dragStartY: 0,
+    // Μετακίνηση καμβά (όταν σέρνεις το κενό φόντο)
+    isPanningCanvas: false,
+    panStartX: 0,
+    panStartY: 0,
+    // Ανεξάρτητη μετακίνηση μεμονωμένου κόμβου (όταν πιάνεις έναν κόμβο)
+    draggingNodeId: null,
+    nodeStartMouseX: 0,
+    nodeStartMouseY: 0,
+    nodeOrigX: 0,
+    nodeOrigY: 0,
+    nodeDragMoved: false,
     graphBounds: { minX: 0, minY: 0, maxX: 800, maxY: 500 },
   };
 
@@ -47,7 +58,7 @@
   // Διαχείριση Θέματος (System Light / Dark + Χειροκίνητη Εναλλαγή)
   // ============================================================================
   function initTheme() {
-    const saved = localStorage.getItem("secmind_theme");
+    const saved = localStorage.getItem("rakos_theme");
     if (saved === "light" || saved === "dark") {
       document.documentElement.setAttribute("data-theme", saved);
     }
@@ -61,7 +72,7 @@
       next = "light";
     }
     document.documentElement.setAttribute("data-theme", next);
-    localStorage.setItem("secmind_theme", next);
+    localStorage.setItem("rakos_theme", next);
     if (state.currentGraph) {
       renderGraph(state.currentGraph, false);
     }
@@ -84,7 +95,7 @@
       }
       landingMetaText.textContent = txt;
     } catch (_) {
-      landingMetaText.textContent = "Σύνδεση με τοπική βάση SecMind...";
+      landingMetaText.textContent = "Σύνδεση με τοπική βάση Rakos...";
     }
   }
 
@@ -176,8 +187,9 @@
 
       state.currentLens = data.lens || lensName;
       state.currentGraph = data;
+      // Καθαρισμός προηγούμενων χειροκίνητων θέσεων κατά την αλλαγή όψης
+      state.customPositions.clear();
 
-      // Εναλλαγή από την αρχική οθόνη στον καμβά εργασίας
       landingView.classList.add("hidden");
       topbar.classList.remove("hidden");
       workspaceView.classList.remove("hidden");
@@ -193,18 +205,21 @@
 
       const autoInspect = inspectAfterId || data.focus_node_id;
       if (autoInspect) {
+        state.selectedNodeId = autoInspect;
+        updateSelectedNodeOutlines();
         openInspector(autoInspect);
       }
-    } catch (err) {
-      showToast("Αδυναμία επικοινωνίας με τον SecMind server");
+    } catch (_) {
+      showToast("Αδυναμία επικοινωνίας με τον Rakos server");
     }
   }
 
   // ============================================================================
-  // Ιεραρχικός SVG DAG Renderer (Καθαρή Διάταξη Στηλών χωρίς Μακαρονάδα!)
+  // Ιεραρχικός SVG DAG Renderer + Ανεξάρτητο Per-Node Dragging (60fps)
   // ============================================================================
   function renderGraph(graph, autoFit) {
     viewportGroup.innerHTML = "";
+    state.posById.clear();
     const nodes = graph.nodes || [];
     const edges = graph.edges || [];
 
@@ -214,7 +229,7 @@
     }
     emptyGraphNotice.classList.add("hidden");
 
-    // 1. Ομαδοποίηση κόμβων ανά Layer (0..N)
+    // 1. Ομαδοποίηση κόμβων ανά Layer (0..N) για αρχική αυτόματη στοίχιση
     const layersMap = new Map();
     nodes.forEach((n) => {
       const l = typeof n.layer === "number" ? n.layer : 0;
@@ -230,106 +245,45 @@
       if (h > maxColHeight) maxColHeight = h;
     });
 
-    const posById = new Map();
-    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-
     sortedLayerKeys.forEach((lk, colIdx) => {
       const colNodes = layersMap.get(lk);
       const colHeight = colNodes.length * NODE_HEIGHT + Math.max(0, colNodes.length - 1) * (NODE_GAP_Y - NODE_HEIGHT);
       const startY = (maxColHeight - colHeight) / 2;
-      const x = colIdx * LAYER_GAP_X;
+      const defaultX = colIdx * LAYER_GAP_X;
 
       colNodes.forEach((n, rowIdx) => {
-        const y = startY + rowIdx * NODE_GAP_Y;
-        posById.set(n.id, { x, y, node: n });
-        if (x < minX) minX = x;
-        if (y < minY) minY = y;
-        if (x + NODE_WIDTH > maxX) maxX = x + NODE_WIDTH;
-        if (y + NODE_HEIGHT > maxY) maxY = y + NODE_HEIGHT;
+        const defaultY = startY + rowIdx * NODE_GAP_Y;
+        const custom = state.customPositions.get(n.id);
+        const x = custom ? custom.x : defaultX;
+        const y = custom ? custom.y : defaultY;
+        state.posById.set(n.id, { x, y, node: n, groupEl: null, rectEl: null });
       });
     });
 
-    state.graphBounds = { minX, minY, maxX, maxY };
+    recomputeBounds();
 
     const styles = getComputedStyle(document.documentElement);
     const nodeBg = styles.getPropertyValue("--node-bg").trim() || "#ffffff";
     const nodeStroke = styles.getPropertyValue("--node-stroke").trim() || "#cbd5e1";
     const textMain = styles.getPropertyValue("--text-main").trim() || "#0f172a";
     const textSub = styles.getPropertyValue("--text-subtle").trim() || "#64748b";
-    const surfaceBg = styles.getPropertyValue("--bg-surface").trim() || "#ffffff";
 
-    // 2. Σχεδίαση Ακμών (Καμπύλες Bézier)
+    // 2. Ομάδα Ακμών (ξανασχεδιάζεται δυναμικά όταν σέρνεις έναν κόμβο)
     const edgesGroup = createSVG("g");
-    edges.forEach((ed) => {
-      const src = posById.get(ed.source);
-      const dst = posById.get(ed.target);
-      if (!src || !dst) return;
-
-      const forward = dst.x >= src.x;
-      const x1 = forward ? src.x + NODE_WIDTH : src.x;
-      const y1 = src.y + NODE_HEIGHT / 2;
-      const x2 = forward ? dst.x : dst.x + NODE_WIDTH;
-      const y2 = dst.y + NODE_HEIGHT / 2;
-      const dx = Math.max(60, Math.abs(x2 - x1) * 0.45);
-      const cx1 = forward ? x1 + dx : x1 - dx;
-      const cx2 = forward ? x2 - dx : x2 + dx;
-
-      const edgeColor = colorForEdgeKind(ed.kind);
-      const markerId = markerForEdgeKind(ed.kind);
-
-      const path = createSVG("path", {
-        d: `M ${x1} ${y1} C ${cx1} ${y1}, ${cx2} ${y2}, ${x2} ${y2}`,
-        fill: "none",
-        stroke: edgeColor,
-        "stroke-width": ed.kind === "valid" || ed.kind === "pivot" ? "2.4" : "1.9",
-        "marker-end": `url(#${markerId})`,
-      });
-      if (ed.kind === "untested") {
-        path.setAttribute("stroke-dasharray", "6 5");
-      }
-      edgesGroup.appendChild(path);
-
-      if (ed.label) {
-        const midX = (x1 + x2) / 2;
-        const midY = (y1 + y2) / 2 - 6;
-        const lblWidth = Math.min(185, Math.max(54, ed.label.length * 6.4 + 14));
-
-        const pill = createSVG("rect", {
-          x: midX - lblWidth / 2,
-          y: midY - 10,
-          width: lblWidth,
-          height: 18,
-          rx: 5,
-          fill: surfaceBg,
-          stroke: edgeColor,
-          "stroke-width": "1",
-          opacity: "0.94",
-        });
-        const txt = createSVG("text", {
-          x: midX,
-          y: midY + 3,
-          "text-anchor": "middle",
-          fill: edgeColor,
-          "font-size": "10",
-          "font-weight": "600",
-          "font-family": "ui-monospace, SFMono-Regular, Consolas, monospace",
-        });
-        txt.textContent = truncateText(ed.label, 27);
-        edgesGroup.appendChild(pill);
-        edgesGroup.appendChild(txt);
-      }
-    });
+    state.edgesGroupEl = edgesGroup;
     viewportGroup.appendChild(edgesGroup);
+    renderEdgesOnly();
 
-    // 3. Σχεδίαση Κόμβων (Κάρτες SVG)
+    // 3. Σχεδίαση Κόμβων (Κάθε κόμβος σέρνεται ανεξάρτητα!)
     const nodesGroup = createSVG("g");
-    posById.forEach(({ x, y, node }) => {
+    state.posById.forEach((entry) => {
+      const { x, y, node } = entry;
       const accent = colorForNode(node);
       const isSelected = state.selectedNodeId === node.id;
 
       const g = createSVG("g", {
         transform: `translate(${x}, ${y})`,
-        style: "cursor: pointer;",
+        style: "cursor: grab;",
       });
 
       const rect = createSVG("rect", {
@@ -344,7 +298,9 @@
       });
       g.appendChild(rect);
 
-      // Χρωματική μπάρα αριστερά ανά τύπο κόμβου
+      entry.groupEl = g;
+      entry.rectEl = rect;
+
       const stripe = createSVG("rect", {
         x: 0,
         y: 8,
@@ -355,7 +311,6 @@
       });
       g.appendChild(stripe);
 
-      // Τύπος κόμβου & Badge
       const typeTxt = createSVG("text", {
         x: 14,
         y: 19,
@@ -392,7 +347,6 @@
         g.appendChild(bLbl);
       }
 
-      // Κύρια Ετικέτα
       const titleTxt = createSVG("text", {
         x: 14,
         y: 38,
@@ -403,7 +357,6 @@
       titleTxt.textContent = truncateText(node.label, 24);
       g.appendChild(titleTxt);
 
-      // Υπότιτλος
       if (node.sublabel) {
         const subTxt = createSVG("text", {
           x: 14,
@@ -415,11 +368,17 @@
         g.appendChild(subTxt);
       }
 
-      g.addEventListener("click", (ev) => {
+      // Έναρξη drag/click πάνω στον κόμβο (ΧΩΡΙΣ appendChild στο mousedown γιατί ακυρώνει το click στον browser!)
+      g.addEventListener("mousedown", (ev) => {
+        if (ev.button !== 0) return;
         ev.stopPropagation();
-        state.selectedNodeId = node.id;
-        renderGraph(state.currentGraph, false);
-        openInspector(node.id);
+        state.draggingNodeId = node.id;
+        state.nodeStartMouseX = ev.clientX;
+        state.nodeStartMouseY = ev.clientY;
+        state.nodeOrigX = entry.x;
+        state.nodeOrigY = entry.y;
+        state.nodeDragMoved = false;
+        g.style.cursor = "grabbing";
       });
 
       nodesGroup.appendChild(g);
@@ -430,6 +389,106 @@
       fitGraphToViewport();
     } else {
       applyTransform();
+    }
+  }
+
+  function renderEdgesOnly() {
+    if (!state.edgesGroupEl || !state.currentGraph) return;
+    state.edgesGroupEl.innerHTML = "";
+
+    const edges = state.currentGraph.edges || [];
+    const styles = getComputedStyle(document.documentElement);
+    const surfaceBg = styles.getPropertyValue("--bg-surface").trim() || "#ffffff";
+
+    edges.forEach((ed) => {
+      const src = state.posById.get(ed.source);
+      const dst = state.posById.get(ed.target);
+      if (!src || !dst) return;
+
+      // Έξυπνη επιλογή σημείων σύνδεσης ανάλογα με τη σχετική θέση των δύο κόμβων
+      const srcCenterX = src.x + NODE_WIDTH / 2;
+      const dstCenterX = dst.x + NODE_WIDTH / 2;
+      const forward = dstCenterX >= srcCenterX;
+
+      const x1 = forward ? src.x + NODE_WIDTH : src.x;
+      const y1 = src.y + NODE_HEIGHT / 2;
+      const x2 = forward ? dst.x : dst.x + NODE_WIDTH;
+      const y2 = dst.y + NODE_HEIGHT / 2;
+      const dx = Math.max(55, Math.abs(x2 - x1) * 0.45);
+      const cx1 = forward ? x1 + dx : x1 - dx;
+      const cx2 = forward ? x2 - dx : x2 + dx;
+
+      const edgeColor = colorForEdgeKind(ed.kind);
+      const markerId = markerForEdgeKind(ed.kind);
+
+      const path = createSVG("path", {
+        d: `M ${x1} ${y1} C ${cx1} ${y1}, ${cx2} ${y2}, ${x2} ${y2}`,
+        fill: "none",
+        stroke: edgeColor,
+        "stroke-width": ed.kind === "valid" || ed.kind === "pivot" ? "2.4" : "1.9",
+        "marker-end": `url(#${markerId})`,
+      });
+      if (ed.kind === "untested") {
+        path.setAttribute("stroke-dasharray", "6 5");
+      }
+      state.edgesGroupEl.appendChild(path);
+
+      if (ed.label) {
+        const midX = (x1 + x2) / 2;
+        const midY = (y1 + y2) / 2 - 6;
+        const lblWidth = Math.min(185, Math.max(54, ed.label.length * 6.4 + 14));
+
+        const pill = createSVG("rect", {
+          x: midX - lblWidth / 2,
+          y: midY - 10,
+          width: lblWidth,
+          height: 18,
+          rx: 5,
+          fill: surfaceBg,
+          stroke: edgeColor,
+          "stroke-width": "1",
+          opacity: "0.94",
+        });
+        const txt = createSVG("text", {
+          x: midX,
+          y: midY + 3,
+          "text-anchor": "middle",
+          fill: edgeColor,
+          "font-size": "10",
+          "font-weight": "600",
+          "font-family": "ui-monospace, SFMono-Regular, Consolas, monospace",
+        });
+        txt.textContent = truncateText(ed.label, 27);
+        state.edgesGroupEl.appendChild(pill);
+        state.edgesGroupEl.appendChild(txt);
+      }
+    });
+  }
+
+  function updateSelectedNodeOutlines() {
+    const styles = getComputedStyle(document.documentElement);
+    const nodeStroke = styles.getPropertyValue("--node-stroke").trim() || "#cbd5e1";
+    state.posById.forEach((entry) => {
+      if (!entry.rectEl) return;
+      const isSel = state.selectedNodeId === entry.node.id;
+      const accent = colorForNode(entry.node);
+      entry.rectEl.setAttribute("stroke", isSel ? accent : nodeStroke);
+      entry.rectEl.setAttribute("stroke-width", isSel ? "2.5" : "1.3");
+    });
+  }
+
+  function recomputeBounds() {
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    state.posById.forEach(({ x, y }) => {
+      if (x < minX) minX = x;
+      if (y < minY) minY = y;
+      if (x + NODE_WIDTH > maxX) maxX = x + NODE_WIDTH;
+      if (y + NODE_HEIGHT > maxY) maxY = y + NODE_HEIGHT;
+    });
+    if (minX === Infinity) {
+      state.graphBounds = { minX: 0, minY: 0, maxX: 800, maxY: 500 };
+    } else {
+      state.graphBounds = { minX, minY, maxX, maxY };
     }
   }
 
@@ -476,9 +535,10 @@
   }
 
   // ============================================================================
-  // Pan, Zoom & Fit-to-Screen
+  // Μετακίνηση Καμβά (Φόντο) vs Ανεξάρτητη Μετακίνηση Κόμβου + Zoom
   // ============================================================================
   function fitGraphToViewport() {
+    recomputeBounds();
     const rect = graphSvg.getBoundingClientRect();
     const w = Math.max(300, rect.width);
     const h = Math.max(250, rect.height);
@@ -499,21 +559,66 @@
     viewportGroup.setAttribute("transform", `translate(${state.panX}, ${state.panY}) scale(${state.scale})`);
   }
 
+  // Όταν κάνεις mousedown στο ΚΕΝΟ ΦΟΝΤΟ -> Pan ολόκληρου του καμβά
   graphSvg.addEventListener("mousedown", (ev) => {
-    state.isDragging = true;
-    state.dragStartX = ev.clientX - state.panX;
-    state.dragStartY = ev.clientY - state.panY;
+    if (ev.button !== 0) return;
+    state.isPanningCanvas = true;
+    state.panStartX = ev.clientX - state.panX;
+    state.panStartY = ev.clientY - state.panY;
   });
 
   window.addEventListener("mousemove", (ev) => {
-    if (!state.isDragging) return;
-    state.panX = ev.clientX - state.dragStartX;
-    state.panY = ev.clientY - state.dragStartY;
-    applyTransform();
+    // 1. Ανεξάρτητο σύρσιμο μεμονωμένου κόμβου
+    if (state.draggingNodeId) {
+      const dxScreen = ev.clientX - state.nodeStartMouseX;
+      const dyScreen = ev.clientY - state.nodeStartMouseY;
+      const entry = state.posById.get(state.draggingNodeId);
+      if (!state.nodeDragMoved && Math.hypot(dxScreen, dyScreen) > 5) {
+        state.nodeDragMoved = true;
+        // Φέρνουμε τον κόμβο μπροστά ΜΟΝΟ εφόσον ξεκίνησε πραγματικό σύρσιμο!
+        if (entry && entry.groupEl && entry.groupEl.parentNode) {
+          entry.groupEl.parentNode.appendChild(entry.groupEl);
+        }
+      }
+      if (state.nodeDragMoved && entry && entry.groupEl) {
+        entry.x = state.nodeOrigX + dxScreen / state.scale;
+        entry.y = state.nodeOrigY + dyScreen / state.scale;
+        entry.groupEl.setAttribute("transform", `translate(${entry.x}, ${entry.y})`);
+        state.customPositions.set(state.draggingNodeId, { x: entry.x, y: entry.y });
+        renderEdgesOnly();
+      }
+      return;
+    }
+
+    // 2. Σύρσιμο φόντου καμβά
+    if (state.isPanningCanvas) {
+      state.panX = ev.clientX - state.panStartX;
+      state.panY = ev.clientY - state.panStartY;
+      applyTransform();
+    }
   });
 
   window.addEventListener("mouseup", () => {
-    state.isDragging = false;
+    if (state.draggingNodeId) {
+      const clickedOrDraggedId = state.draggingNodeId;
+      const wasDragged = state.nodeDragMoved;
+      const entry = state.posById.get(clickedOrDraggedId);
+      if (entry && entry.groupEl) {
+        entry.groupEl.style.cursor = "grab";
+      }
+      state.draggingNodeId = null;
+      state.nodeDragMoved = false;
+
+      if (wasDragged) {
+        recomputeBounds();
+      } else {
+        // Καθαρό κλικ πάνω στον κόμβο -> άνοιγμα του Side-Panel Inspector!
+        state.selectedNodeId = clickedOrDraggedId;
+        updateSelectedNodeOutlines();
+        openInspector(clickedOrDraggedId);
+      }
+    }
+    state.isPanningCanvas = false;
   });
 
   graphSvg.addEventListener("wheel", (ev) => {
@@ -543,7 +648,6 @@
       inspLabel.textContent = d.label;
       inspKey.textContent = d.canonical_key;
 
-      // Γρήγορες ενέργειες ανάλογα με τον τύπο κόμβου
       inspQuickActions.innerHTML = "";
       if (d.type === "HOST") {
         addQuickBtn("Host Focus", () => loadLens("host-focus", { id: d.id }, d.id));
@@ -554,7 +658,6 @@
 
       let html = "";
 
-      // 1. Ιδιότητες (Properties)
       const propKeys = Object.keys(d.properties || {});
       if (propKeys.length > 0) {
         html += `<div class="insp-section"><h4>Ιδιότητες Κόμβου</h4><table class="kv-table">`;
@@ -565,7 +668,6 @@
         html += `</table></div>`;
       }
 
-      // 2. Ports & Services (Μόνο στο Side-Panel, ποτέ θόρυβος στον καμβά!)
       if (d.services && d.services.length > 0) {
         html += `<div class="insp-section"><h4>Ανοιχτές Πόρτες &amp; Υπηρεσίες (${d.services.length})</h4>`;
         d.services.forEach((s) => {
@@ -583,7 +685,6 @@
         html += `</div>`;
       }
 
-      // 3. Endpoints & SMB Shares
       if (d.endpoints && d.endpoints.length > 0) {
         html += `<div class="insp-section"><h4>Endpoints &amp; Shares (${d.endpoints.length})</h4>`;
         d.endpoints.forEach((ep) => {
@@ -599,7 +700,6 @@
         html += `</div>`;
       }
 
-      // 4. Ευρήματα (Findings)
       if (d.findings && d.findings.length > 0) {
         html += `<div class="insp-section"><h4>Συσχετισμένα Ευρήματα (${d.findings.length})</h4>`;
         d.findings.forEach((f) => {
@@ -614,7 +714,6 @@
         html += `</div>`;
       }
 
-      // 5. Artifacts & SHA-256 Provenance
       if (d.artifacts && d.artifacts.length > 0) {
         html += `<div class="insp-section"><h4>Artifacts &amp; Loot (${d.artifacts.length})</h4>`;
         d.artifacts.forEach((a) => {
@@ -622,6 +721,21 @@
             <div class="mini-card">
               <div class="mini-card-head"><span>${escapeHTML(a.label)}</span></div>
               <div class="mini-sub">SHA-256: ${escapeHTML((a.sha256 || "").slice(0, 20))}...</div>
+            </div>`;
+        });
+        html += `</div>`;
+      }
+
+      if (d.relations && d.relations.length > 0) {
+        html += `<div class="insp-section"><h4>Συνδέσεις Γραφήματος (${d.relations.length})</h4>`;
+        d.relations.forEach((r) => {
+          html += `
+            <div class="mini-card">
+              <div class="mini-card-head">
+                <span>${escapeHTML(r.direction)} ${escapeHTML(r.relation)}</span>
+                <span>${escapeHTML(r.peer_type)}</span>
+              </div>
+              <div class="mini-sub">${escapeHTML(r.peer_label)} (${escapeHTML(r.status)})</div>
             </div>`;
         });
         html += `</div>`;
@@ -657,7 +771,7 @@
   }
 
   // ============================================================================
-  // Εξαγωγή 2x HiDPI PNG απευθείας στον φάκελο evidence/ του Engagement!
+  // Εξαγωγή 2x HiDPI PNG απευθείας στον φάκελο evidence/ (κρατάει τις θέσεις σου!)
   // ============================================================================
   async function saveGraphToEvidencePNG() {
     if (!state.currentGraph || !state.currentGraph.nodes || state.currentGraph.nodes.length === 0) {
@@ -665,6 +779,7 @@
       return;
     }
 
+    recomputeBounds();
     const pad = 50;
     const minX = state.graphBounds.minX - pad;
     const minY = state.graphBounds.minY - pad;
@@ -690,7 +805,7 @@
 
     const img = new Image();
     img.onload = async () => {
-      const scaleFactor = 2; // 2x HiDPI για πεντακάθαρη εικόνα μέσα στο Report!
+      const scaleFactor = 2;
       const canvas = document.createElement("canvas");
       canvas.width = width * scaleFactor;
       canvas.height = height * scaleFactor;
@@ -703,7 +818,7 @@
 
       const dataURL = canvas.toDataURL("image/png");
       const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
-      const fname = `secmind_${state.currentLens || "graph"}_${stamp}.png`;
+      const fname = `rakos_${state.currentLens || "graph"}_${stamp}.png`;
 
       try {
         const resp = await fetch("/api/save-evidence", {
@@ -754,7 +869,6 @@
     toastTimer = setTimeout(() => toastEl.classList.add("hidden"), 3800);
   }
 
-  // Σύνδεση κουμπιών
   document.querySelectorAll(".lens-card, .lens-tab").forEach((btn) => {
     btn.addEventListener("click", () => loadLens(btn.dataset.lens));
   });
@@ -766,6 +880,13 @@
     loadMeta();
   });
 
+  document.getElementById("btnAutoLayout").addEventListener("click", () => {
+    state.customPositions.clear();
+    if (state.currentGraph) {
+      renderGraph(state.currentGraph, true);
+    }
+  });
+
   document.getElementById("btnFit").addEventListener("click", fitGraphToViewport);
   document.getElementById("btnSaveEvidence").addEventListener("click", saveGraphToEvidencePNG);
   document.getElementById("btnThemeToggle").addEventListener("click", toggleTheme);
@@ -773,7 +894,7 @@
   document.getElementById("btnClosePanel").addEventListener("click", () => {
     sidePanel.classList.add("hidden");
     state.selectedNodeId = null;
-    if (state.currentGraph) renderGraph(state.currentGraph, false);
+    updateSelectedNodeOutlines();
   });
 
   initTheme();

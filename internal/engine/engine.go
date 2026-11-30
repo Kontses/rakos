@@ -13,14 +13,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Kontses/SecMind/internal/canon"
-	"github.com/Kontses/SecMind/internal/model"
-	"github.com/Kontses/SecMind/internal/store"
+	"github.com/Kontses/rakos/internal/canon"
+	"github.com/Kontses/rakos/internal/model"
+	"github.com/Kontses/rakos/internal/store"
 )
 
 const maxSamplesPerStatus = 5
 
-// ParserFunc είναι η υπογραφή κάθε καθαρού (pure) parser του SecMind.
+// ParserFunc είναι η υπογραφή κάθε καθαρού (pure) parser του Rakos.
 type ParserFunc func(raw []byte, meta model.SourceMeta) ([]model.GraphMutation, error)
 
 // IngestResult συνοψίζει το αποτέλεσμα μιας εισαγωγής στο γράφημα.

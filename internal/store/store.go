@@ -8,7 +8,7 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/Kontses/SecMind/internal/model"
+	"github.com/Kontses/rakos/internal/model"
 	_ "modernc.org/sqlite"
 )
 

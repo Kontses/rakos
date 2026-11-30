@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/Kontses/SecMind/internal/canon"
-	"github.com/Kontses/SecMind/internal/model"
+	"github.com/Kontses/rakos/internal/canon"
+	"github.com/Kontses/rakos/internal/model"
 )
 
 // LooksLikePotfile ελέγχει αν ένα αρχείο μοιάζει με hashcat.potfile ή john.pot.

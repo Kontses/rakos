@@ -9,13 +9,13 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"github.com/Kontses/SecMind/internal/engine"
-	"github.com/Kontses/SecMind/internal/importer/nxcdb"
+	"github.com/Kontses/rakos/internal/engine"
+	"github.com/Kontses/rakos/internal/importer/nxcdb"
 )
 
 func (a *App) cmdAddDispatcher(ctx context.Context, dbPath string, args []string) error {
 	if len(args) == 0 {
-		return errors.New("χρήση: secmind add <identity|secret|cred|access|pivot|local-port> [επιλογές]")
+		return errors.New("χρήση: rakos add <identity|secret|cred|access|pivot|local-port> [επιλογές]")
 	}
 	sub := strings.ToLower(args[0])
 	rest := args[1:]
@@ -48,7 +48,7 @@ func (a *App) cmdAddIdentity(ctx context.Context, dbPath string, args []string) 
 		return err
 	}
 	if strings.TrimSpace(*user) == "" {
-		return errors.New("χρήση: secmind add identity --user <username> [--scope corp.local] [--spn ...] [--source kerbrute]")
+		return errors.New("χρήση: rakos add identity --user <username> [--scope corp.local] [--spn ...] [--source kerbrute]")
 	}
 
 	st, eng, err := openEngine(dbPath)
@@ -99,7 +99,7 @@ func (a *App) cmdAddSecret(ctx context.Context, dbPath string, args []string) er
 		}
 	}
 	if effectiveVal == "" {
-		return errors.New("χρήση: secmind add secret --type <type> --value <val_ή_@file> [--user U] [--scope S] [--auth-to T] [--failed-on T]")
+		return errors.New("χρήση: rakos add secret --type <type> --value <val_ή_@file> [--user U] [--scope S] [--auth-to T] [--failed-on T]")
 	}
 
 	st, eng, err := openEngine(dbPath)
@@ -140,7 +140,7 @@ func (a *App) cmdAddAccess(ctx context.Context, dbPath string, args []string) er
 	}
 	effHost := TargetOrEnv(*hostRef)
 	if effHost == "" {
-		return errors.New("χρήση: secmind add access [--host <ip_ή_$TARGET>] --level <USER_SHELL|LOCAL_ADMIN|SYSTEM_ROOT> [--via ssh] [--user jdoe]")
+		return errors.New("χρήση: rakos add access [--host <ip_ή_$TARGET>] --level <USER_SHELL|LOCAL_ADMIN|SYSTEM_ROOT> [--via ssh] [--user jdoe]")
 	}
 
 	parsedScope := *scope
@@ -184,7 +184,7 @@ func (a *App) cmdAddPivot(ctx context.Context, dbPath string, args []string) err
 	}
 	effVia := TargetOrEnv(*via)
 	if strings.TrimSpace(*subnet) == "" || effVia == "" {
-		return errors.New("χρήση: secmind add pivot --subnet <172.16.10.0/24> [--via <ip_ή_$TARGET>] [--tool ligolo-ng] [--interface ligolo0] [--proxy socks5://127.0.0.1:1080]")
+		return errors.New("χρήση: rakos add pivot --subnet <172.16.10.0/24> [--via <ip_ή_$TARGET>] [--tool ligolo-ng] [--interface ligolo0] [--proxy socks5://127.0.0.1:1080]")
 	}
 
 	st, eng, err := openEngine(dbPath)
@@ -222,7 +222,7 @@ func (a *App) cmdAddLocalPort(ctx context.Context, dbPath string, args []string)
 	}
 	effHost := TargetOrEnv(*hostRef)
 	if effHost == "" || *port <= 0 {
-		return errors.New("χρήση: secmind add local-port [--host <ip_ή_$TARGET>] --port <port> [--service mysql] [--bind 127.0.0.1]")
+		return errors.New("χρήση: rakos add local-port [--host <ip_ή_$TARGET>] --port <port> [--service mysql] [--bind 127.0.0.1]")
 	}
 
 	st, eng, err := openEngine(dbPath)
@@ -291,7 +291,7 @@ func (a *App) cmdImportNXC(ctx context.Context, dbPath string, args []string) er
 		return err
 	}
 	if fs.NArg() == 0 {
-		return errors.New("χρήση: secmind import-nxc <διαδρομή_προς_smb.db> [--subnet 10.10.10.0/24] [--host 10.10.10.5]")
+		return errors.New("χρήση: rakos import-nxc <διαδρομή_προς_smb.db> [--subnet 10.10.10.0/24] [--host 10.10.10.5]")
 	}
 	nxcPath := fs.Arg(0)
 
@@ -324,7 +324,7 @@ func (a *App) cmdAttach(ctx context.Context, dbPath string, args []string) error
 	}
 	effTarget := TargetOrEnv(*target)
 	if fs.NArg() == 0 || effTarget == "" {
-		return errors.New("χρήση: secmind attach <αρχείο> [--target <ip_ή_$TARGET>] [--kind linpeas|winpeas|config|keepass|flag]")
+		return errors.New("χρήση: rakos attach <αρχείο> [--target <ip_ή_$TARGET>] [--kind linpeas|winpeas|config|keepass|flag]")
 	}
 	filePath := fs.Arg(0)
 
@@ -359,7 +359,7 @@ func (a *App) cmdPromote(ctx context.Context, dbPath string, args []string) erro
 		return err
 	}
 	if fs.NArg() == 0 || strings.TrimSpace(*title) == "" {
-		return errors.New("χρήση: secmind promote <artifact_id_ή_filename> --title \"<τίτλος>\" [--category PRIVESC] [--severity high] [-d \"...\"]")
+		return errors.New("χρήση: rakos promote <artifact_id_ή_filename> --title \"<τίτλος>\" [--category PRIVESC] [--severity high] [-d \"...\"]")
 	}
 	artRef := fs.Arg(0)
 

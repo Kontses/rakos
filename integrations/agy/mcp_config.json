@@ -1,7 +1,7 @@
 {
   "mcpServers": {
-    "secmind": {
-      "command": "secmind",
+    "rakos": {
+      "command": "rakos",
       "args": ["mcp"]
     }
   }

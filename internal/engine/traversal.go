@@ -8,7 +8,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/Kontses/SecMind/internal/model"
+	"github.com/Kontses/rakos/internal/model"
 )
 
 // ContextNode είναι η συμπιεσμένη αναπαράσταση κόμβου για κατανάλωση από MCP / CLI.

@@ -11,7 +11,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/Kontses/SecMind/internal/ui"
+	"github.com/Kontses/rakos/internal/ui"
 )
 
 func (a *App) cmdUI(ctx context.Context, dbPath string, args []string) error {
@@ -44,7 +44,7 @@ func (a *App) cmdUI(ctx context.Context, dbPath string, args []string) error {
 	sigCtx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	fmt.Fprintf(a.Out, "SecMind Graph UI ενεργό στο %s (βάση: %s)\n", url, dbPath)
+	fmt.Fprintf(a.Out, "Rakos Graph UI ενεργό στο %s (βάση: %s)\n", url, dbPath)
 	fmt.Fprintln(a.Out, "  Λειτουργία Query-First (Τοπολογία, Blast Radius, Attack Path & Side-Panel). Πάτησε Ctrl+C για έξοδο.")
 
 	if *openBrowser {

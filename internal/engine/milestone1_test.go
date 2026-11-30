@@ -8,13 +8,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Kontses/SecMind/internal/canon"
-	"github.com/Kontses/SecMind/internal/engine"
-	"github.com/Kontses/SecMind/internal/model"
-	"github.com/Kontses/SecMind/internal/parser/ffuf"
-	"github.com/Kontses/SecMind/internal/parser/nmap"
-	"github.com/Kontses/SecMind/internal/parser/nuclei"
-	"github.com/Kontses/SecMind/internal/store"
+	"github.com/Kontses/rakos/internal/canon"
+	"github.com/Kontses/rakos/internal/engine"
+	"github.com/Kontses/rakos/internal/model"
+	"github.com/Kontses/rakos/internal/parser/ffuf"
+	"github.com/Kontses/rakos/internal/parser/nmap"
+	"github.com/Kontses/rakos/internal/parser/nuclei"
+	"github.com/Kontses/rakos/internal/store"
 )
 
 func fixturePath(t *testing.T, name string) string {

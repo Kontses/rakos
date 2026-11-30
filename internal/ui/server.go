@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Kontses/SecMind/internal/store"
+	"github.com/Kontses/rakos/internal/store"
 )
 
 //go:embed static/*
@@ -24,7 +24,7 @@ var embeddedStatic embed.FS
 
 var safeFilenameRegex = regexp.MustCompile(`[^a-zA-Z0-9._-]+`)
 
-// Config παραμετροποιεί τον προαιρετικό τοπικό Web UI Server του SecMind.
+// Config παραμετροποιεί τον προαιρετικό τοπικό Web UI Server του Rakos.
 type Config struct {
 	Addr              string // π.χ. "127.0.0.1:8484" (strictly localhost εξ ορισμού)
 	DBPath            string
@@ -270,7 +270,7 @@ func (s *Server) handleSaveEvidence(w http.ResponseWriter, r *http.Request) {
 	baseName := filepath.Base(strings.TrimSpace(req.Filename))
 	baseName = safeFilenameRegex.ReplaceAllString(baseName, "_")
 	if baseName == "" || baseName == "." || baseName == "_" {
-		baseName = fmt.Sprintf("secmind_graph_%s.png", time.Now().Format("20060102_150405"))
+		baseName = fmt.Sprintf("rakos_graph_%s.png", time.Now().Format("20060102_150405"))
 	}
 	if !strings.HasSuffix(strings.ToLower(baseName), ".png") {
 		baseName += ".png"

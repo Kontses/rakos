@@ -15,7 +15,7 @@ import (
 
 const (
 	defaultProtocolVersion = "2024-11-05"
-	serverName             = "secmind"
+	serverName             = "rakos"
 	serverVersion          = "0.6.0"
 )
 
@@ -78,7 +78,7 @@ type Server struct {
 	writeMu sync.Mutex
 }
 
-// NewServer δημιουργεί νέο SecMind MCP Server.
+// NewServer δημιουργεί νέο Rakos MCP Server.
 func NewServer(cfg Config) *Server {
 	if strings.TrimSpace(cfg.DefaultDBPath) == "" {
 		cfg.DefaultDBPath = "engagement.db"
@@ -155,7 +155,7 @@ func (s *Server) dispatch(ctx context.Context, req rpcRequest) rpcResponse {
 					"name":    serverName,
 					"version": serverVersion,
 				},
-				"instructions": "SecMind Local Graph State & Context Engine. Start by calling get_engagement_overview or find_coverage_gaps. When running nmap (-oX), ffuf (-of json), or nuclei (-jsonl), write outputs to disk and call ingest_scan_output if secmind watch is not running.",
+				"instructions": "Rakos Local Graph State & Context Engine. Start by calling get_engagement_overview or find_coverage_gaps. When running nmap (-oX), ffuf (-of json), or nuclei (-jsonl), write outputs to disk and call ingest_scan_output if rakos watch is not running.",
 			},
 		}
 

@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Kontses/SecMind/internal/cli"
-	"github.com/Kontses/SecMind/internal/ingest"
-	"github.com/Kontses/SecMind/internal/store"
+	"github.com/Kontses/rakos/internal/cli"
+	"github.com/Kontses/rakos/internal/ingest"
+	"github.com/Kontses/rakos/internal/store"
 )
 
 func runCLI(t *testing.T, dbPath string, args ...string) string {
@@ -135,7 +135,7 @@ func TestKaliTargetsWalkUpAndTargetEnvFallback(t *testing.T) {
 	}
 
 	// 3. Έλεγχος ~/Targets/$TARGET fallback όταν ο αναλυτής βρίσκεται σε άσχετο φάκελο!
-	t.Setenv("SECMIND_TARGETS_DIR", targetsDir)
+	t.Setenv("RAKOS_TARGETS_DIR", targetsDir)
 	t.Setenv("TARGET", "10.129.41.106")
 
 	unrelatedDir := filepath.Join(tmpRoot, "Scripts")
@@ -151,5 +151,15 @@ func TestKaliTargetsWalkUpAndTargetEnvFallback(t *testing.T) {
 	traceOut := runCLI(t, dbPath, "trace")
 	if !strings.Contains(traceOut, "10.129.41.106") || !strings.Contains(traceOut, "3306") {
 		t.Fatalf("το αυτόματο $TARGET fallback σε add local-port / note / trace απέτυχε:\n%s", traceOut)
+	}
+
+	// 5. Έλεγχος --help ανά υποεντολή & ενσωματωμένης man page (rakos man).
+	addHelp := runCLI(t, dbPath, "add", "--help")
+	if !strings.Contains(addHelp, "rakos add identity") {
+		t.Fatalf("το subcommand --help απέτυχε:\n%s", addHelp)
+	}
+	manOut := runCLI(t, dbPath, "man")
+	if !strings.Contains(manOut, ".TH RAKOS 1") {
+		t.Fatalf("το rakos man απέτυχε:\n%s", manOut)
 	}
 }
