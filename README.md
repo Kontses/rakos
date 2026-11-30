@@ -1,11 +1,24 @@
-# <img src="assets/rakos.svg" width="32" height="32" align="top" alt="Rakos icon" /> Rakos
+<div align="center">
+  <img src="assets/rakos.png" width="128" height="128" alt="Rakos Logo" />
+  <h1>Rakos</h1>
+  <p><strong>Local-First Graph State &amp; Context Engine για Pentesting &amp; Security Assessments</strong></p>
+  <p>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-2563eb.svg" alt="MIT License" /></a>
+    <img src="https://img.shields.io/badge/Go-Pure%20Static%20(CGO__ENABLED%3D0)-00ADD8.svg" alt="Pure Go" />
+    <img src="https://img.shields.io/badge/Platform-Kali%20Linux%20%7C%20Windows-557C94.svg" alt="Platform" />
+  </p>
+</div>
 
-**Local-First Graph State & Context Engine για Pentesting & Security Assessments**
+---
 
-Το **Rakos** είναι ένα αυτόνομο εργαλείο γραμμής εντολών (ένα static binary χωρίς εξωτερικές υπηρεσίες) που λειτουργεί ως η κεντρική μνήμη ανάμεσα στα εργαλεία του Kali Linux, στον αναλυτή και στους AI Agents.
+## Η Φιλοσοφία του «Ρακοσυλλέκτη» (Γιατί `Rakos`;)
+
+Σε κάθε pentest, εργαστήριο ή CTF, δεκάδες εργαλεία αφήνουν πίσω τους ένα βουνό από σκόρπια «κουρέλια» πληροφορίας: XML από scans, ξεχασμένα JSON, μισο-σπασμένα hashes σε potfiles, credentials μέσα σε logs και πρόχειρες σημειώσεις.
+
+Όπως ακριβώς ο **ρακοσυλλέκτης** γυρνάει με το καρότσι του, μαζεύει ό,τι άλλοι προσπερνούν, ξεδιαλέγει τη σαβούρα και κρατάει ό,τι έχει πραγματική αξία — έτσι και το **Rakos** μαζεύει αθόρυβα κάθε σκόρπιο εύρημα από τον φάκελο του στόχου σου και το ενώνει σε ένα καθαρό, τοπικό γράφημα επίθεσης (`engagement.db`), έτοιμο για σένα και τους AI Agents σου.
 
 ## Γιατί είναι Χρήσιμο
-* **Τέλος στις χαμένες πληροφορίες:** Συσχετίζει αυτόματα hosts, VHosts, εσωτερικά subnets, credentials, hashes και ευρήματα μέσα σε ένα φορητό αρχείο SQLite (`engagement.db`) ανά στόχο.
+* **Τέλος στις χαμένες πληροφορίες:** Συσχετίζει αυτόματα hosts, VHosts, εσωτερικά subnets, credentials, hashes και ευρήματα σε ένα ενιαίο φορητό αρχείο SQLite ανά στόχο.
 * **Μηδέν τριβή & μηδέν ψευδαισθήσεις (Hallucinations):** Δεν χρησιμοποιεί εύθραυστα `stdin` pipes ούτε LLM για το parsing. Διαβάζει ντετερμινιστικά τα αρχεία εξόδου των εργαλείων σου.
 * **Προστασία Ανθρώπινης Ανάλυσης (State Lattice):** Ό,τι μαρκάρεις ως `VERIFIED`, `FALSE_POSITIVE` ή `OUT_OF_SCOPE` δεν ακυρώνεται ποτέ από επαναληπτικά scans.
 * **Έτοιμο για AI (`MCP`) & Οπτική Ανάλυση (`UI`):** Εκθέτει συμπιεσμένο context μέσω MCP (με αυτόματη απόκρυψη κωδικών `[REDACTED]`) και προαιρετικό offline Graph UI τύπου BloodHound.
@@ -24,7 +37,7 @@
 
 ## Εγκατάσταση
 
-Το Rakos είναι γραμμένο σε **Pure Go (`CGO_ENABLED=0`)** — όλα τα requirements κατεβαίνουν και ενσωματώνονται αυτόματα χωρίς ανάγκη για `gcc` ή εξωτερική SQLite.
+Το Rakos είναι γραμμένο σε **Pure Go (`CGO_ENABLED=0`)** — όλα τα requirements κατεβαίνουν και ενσωματώνονται αυτόματα σε ένα μόνο εκτελέσιμο χωρίς ανάγκη για `gcc` ή εξωτερική SQLite.
 
 **Kali Linux / Debian / Ubuntu** *(εγκαθιστά αυτόματα το `rakos`, το `man rakos` και το εικονίδιο στο Kali Menu)*:
 ```bash
@@ -63,7 +76,7 @@ rakos ui --open
 rakos export -o report.md
 ```
 
-> **Συνεργασία με `~/Targets` & `$TARGET`:** Αν βρίσκεσαι σε υποφάκελο (π.χ. `exploits/`), το `rakos` βρίσκει αυτόματα τη γονική `engagement.db`, ενώ αν έχεις ενεργό `$TARGET` στο shell σου δεν χρειάζεται να γράφεις `--target` / `--host`.
+> **Συνεργασία με `~/Targets` & `$TARGET`:** Αν βρίσκεσαι σε υποφάκελο (π.χ. `exploits/`), το `rakos` εντοπίζει αυτόματα τη γονική `engagement.db`, ενώ αν έχεις ενεργό `$TARGET` στο shell σου δεν χρειάζεται να γράφεις `--target` / `--host`.
 >
 > **Σύνδεση με AI Agent (`agy`):** Δήλωσε μία φορά το `{"mcpServers": {"rakos": {"command": "rakos", "args": ["mcp"]}}}` στο `~/.gemini/config/mcp_config.json`.
 
@@ -89,4 +102,14 @@ rakos export -o report.md
 | `rakos mcp` | Εκκίνηση του MCP Server (JSON-RPC 2.0 over stdio). |
 | `rakos export [-o report.md]` | Παραγωγή τεχνικής αναφοράς Markdown με πλήρες μητρώο SHA-256 πειστηρίων. |
 
-Για τις εσωτερικές αρχιτεκτονικές προδιαγραφές και το σχήμα βάσης, δες το [DESIGN.md](DESIGN.md).
+---
+
+## Open-Source & Fine-Tuning για το Σύστημά σου
+
+Το **Rakos** διατίθεται ανοιχτά υπό την άδεια **[MIT License](LICENSE)** με καθαρά **DIY, self-hosted & local-first** φιλοσοφία (μηδέν cloud, μηδέν τηλεμετρία, μηδέν κλειδωμένα formats). Κάθε αναλυτής έχει διαφορετική ροή εργασίας, γι' αυτό η αρχιτεκτονική του είναι φτιαγμένη ώστε να κάνεις εύκολα **fine-tuning** στα μέτρα σου:
+
+* **Δομή Workspace & Shell Hooks:** Προσάρμοσε τις μεταβλητές `RAKOS_TARGETS_DIR`, `RAKOS_DB` και `$TARGET` ώστε να κουμπώνουν απευθείας στις δικές σου συναρτήσεις Zsh/Bash (π.χ. `mktarget` / `settarget` στο Kali).
+* **Custom Parsers σε Λίγες Γραμμές (`internal/parser/`):** Κάθε parser είναι μια αυτόνομη συνάρτηση Go (`bytes -> GraphMutation`), ώστε να προσθέτεις εύκολα υποστήριξη για τα δικά σου εργαλεία και scripts.
+* **Ανοιχτή Βάση SQLite & Views (`engagement.db`):** Διάβασε ή επέκτεινε απευθείας τα έτοιμα SQL Views (`v_hosts`, `v_attack_surface`, `v_pivots`), προσάρμοσε τους φακούς του Graph UI (`internal/ui/`) ή σύνδεσε το δικό σου τοπικό AI setup μέσω MCP.
+
+Για τις αναλυτικές τεχνικές προδιαγραφές και το σχήμα βάσης, δες το [DESIGN.md](DESIGN.md).

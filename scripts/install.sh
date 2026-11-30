@@ -58,12 +58,14 @@ if [ -f "man/rakos.1" ] && command -v gzip >/dev/null 2>&1; then
     echo "[+] Εγκαταστάθηκε και η σελίδα εγχειριδίου: man rakos"
 fi
 
-# Εγκατάσταση εικονιδίου & Kali Menu launcher (.desktop) αν υπάρχει γραφικό περιβάλλον Linux
-if [ -f "assets/rakos.svg" ] && [ -f "integrations/kali/rakos.desktop" ] && [ -d "/usr/share/applications" ]; then
+# Εγκατάσταση transparent PNG εικονιδίων & Kali Menu launcher (.desktop) αν υπάρχει γραφικό περιβάλλον Linux
+if [ -f "integrations/kali/rakos-256.png" ] && [ -f "integrations/kali/rakos.desktop" ] && [ -d "/usr/share/applications" ]; then
     if command -v sudo >/dev/null 2>&1; then
-        sudo mkdir -p /usr/share/icons/hicolor/scalable/apps /usr/share/pixmaps
-        sudo cp assets/rakos.svg /usr/share/icons/hicolor/scalable/apps/rakos.svg
-        sudo cp assets/rakos.svg /usr/share/pixmaps/rakos.svg
+        sudo mkdir -p /usr/share/icons/hicolor/256x256/apps /usr/share/icons/hicolor/48x48/apps /usr/share/pixmaps
+        sudo rm -f /usr/share/icons/hicolor/scalable/apps/rakos.svg /usr/share/pixmaps/rakos.svg
+        sudo cp integrations/kali/rakos-256.png /usr/share/icons/hicolor/256x256/apps/rakos.png
+        sudo cp integrations/kali/rakos-48.png /usr/share/icons/hicolor/48x48/apps/rakos.png
+        sudo cp integrations/kali/rakos-256.png /usr/share/pixmaps/rakos.png
         sudo cp integrations/kali/rakos.desktop /usr/share/applications/rakos.desktop
         if command -v gtk-update-icon-cache >/dev/null 2>&1; then
             sudo gtk-update-icon-cache -f -t /usr/share/icons/hicolor >/dev/null 2>&1 || true

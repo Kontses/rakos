@@ -95,17 +95,17 @@ body {
   white-space: nowrap;
 }
 
-.brand-dot {
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  background: var(--accent);
+.brand-logo {
+  width: 28px;
+  height: 28px;
+  object-fit: contain;
   display: inline-block;
+  flex-shrink: 0;
 }
 
-.brand-dot.large {
-  width: 14px;
-  height: 14px;
+.brand-logo.large {
+  width: 52px;
+  height: 52px;
 }
 
 .target-pill {

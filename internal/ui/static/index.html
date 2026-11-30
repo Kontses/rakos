@@ -1,29 +1,27 @@
 <!DOCTYPE html>
 <html lang="el">
+
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Rakos — Graph Explorer</title>
-  <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+  <link rel="icon" type="image/png" href="/icon.png" />
+  <link rel="icon" type="image/png" href="/icon.png" />
   <link rel="stylesheet" href="/styles.css" />
 </head>
+
 <body>
   <!-- Επάνω Μπάρα Ελέγχου (Εμφανίζεται μόλις επιλεγεί ερώτημα/Lens) -->
   <header id="topbar" class="topbar hidden">
     <div class="brand" id="btnHome" title="Επιστροφή στην αρχική οθόνη αναζήτησης">
-      <span class="brand-dot"></span>
+      <img src="/icon.png" class="brand-logo" alt="Rakos" />
       <span class="brand-name">Rakos</span>
       <span id="metaTargetBadge" class="target-pill hidden"></span>
     </div>
 
     <div class="top-search-wrap">
-      <input
-        id="topSearchInput"
-        type="text"
-        class="search-input compact"
-        placeholder="Αναζήτηση Host, Identity, Secret, Subnet ή Finding..."
-        autocomplete="off"
-      />
+      <input id="topSearchInput" type="text" class="search-input compact"
+        placeholder="Αναζήτηση Host, Identity, Secret, Subnet ή Finding..." autocomplete="off" />
       <div id="topSearchDropdown" class="search-dropdown hidden"></div>
     </div>
 
@@ -53,20 +51,15 @@
     <div class="landing-card">
       <div class="landing-header">
         <div class="brand-hero">
-          <span class="brand-dot large"></span>
+          <img src="/icon.png" class="brand-logo large" alt="Rakos" />
           <h1>Rakos</h1>
         </div>
         <p class="landing-sub" id="landingMetaText">Φόρτωση μεταδεδομένων βάσης...</p>
       </div>
 
       <div class="hero-search-wrap">
-        <input
-          id="heroSearchInput"
-          type="text"
-          class="search-input hero"
-          placeholder="Ρώτα το γράφημα: γράψε IP (10.10...), χρήστη (jdoe), subnet ή εύρημα..."
-          autocomplete="off"
-        />
+        <input id="heroSearchInput" type="text" class="search-input hero"
+          placeholder="Ρώτα το γράφημα: γράψε IP (10.10...), χρήστη (jdoe), subnet ή εύρημα..." autocomplete="off" />
         <div id="heroSearchDropdown" class="search-dropdown hero-drop hidden"></div>
       </div>
 
@@ -80,7 +73,8 @@
         <button class="lens-card" data-lens="blast-radius">
           <div class="lens-card-tag">ΟΨΗ 2 • BLAST RADIUS</div>
           <h3>Ακτίνα Πρόσβασης Credential</h3>
-          <p><span class="dot-valid"></span> Valid &nbsp; <span class="dot-failed"></span> Failed &nbsp; <span class="dot-untested"></span> Untested υπηρεσίες.</p>
+          <p><span class="dot-valid"></span> Valid &nbsp; <span class="dot-failed"></span> Failed &nbsp; <span
+              class="dot-untested"></span> Untested υπηρεσίες.</p>
         </button>
 
         <button class="lens-card" data-lens="attack-path">
@@ -114,22 +108,28 @@
 
       <svg id="graphSvg" class="graph-svg" xmlns="http://www.w3.org/2000/svg">
         <defs>
-          <marker id="arrow-valid" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <marker id="arrow-valid" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6"
+            orient="auto-start-reverse">
             <path d="M 0 1 L 10 5 L 0 9 z" fill="#10b981" />
           </marker>
-          <marker id="arrow-failed" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <marker id="arrow-failed" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6"
+            orient="auto-start-reverse">
             <path d="M 0 1 L 10 5 L 0 9 z" fill="#ef4444" />
           </marker>
-          <marker id="arrow-untested" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <marker id="arrow-untested" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6"
+            orient="auto-start-reverse">
             <path d="M 0 1 L 10 5 L 0 9 z" fill="#94a3b8" />
           </marker>
-          <marker id="arrow-pivot" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <marker id="arrow-pivot" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6"
+            orient="auto-start-reverse">
             <path d="M 0 1 L 10 5 L 0 9 z" fill="#0ea5e9" />
           </marker>
-          <marker id="arrow-attack" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <marker id="arrow-attack" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6"
+            orient="auto-start-reverse">
             <path d="M 0 1 L 10 5 L 0 9 z" fill="#f59e0b" />
           </marker>
-          <marker id="arrow-normal" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <marker id="arrow-normal" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6"
+            orient="auto-start-reverse">
             <path d="M 0 1 L 10 5 L 0 9 z" fill="#64748b" />
           </marker>
         </defs>
@@ -156,4 +156,5 @@
   <div id="toast" class="toast hidden"></div>
   <script src="/app.js"></script>
 </body>
+
 </html>
