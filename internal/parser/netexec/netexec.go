@@ -28,7 +28,12 @@ var (
 	// Match NTLM hashes (LM:NT pair or standalone 32-hex NT hash).
 	ntlmPairRegex   = regexp.MustCompile(`^[0-9a-fA-F]{32}:[0-9a-fA-F]{32}$`)
 	ntlmSingleRegex = regexp.MustCompile(`^[0-9a-fA-F]{32}$`)
+
+	// Γραμμή SAM / NTDS dump μέσα από NetExec (--sam / --ntds): [domain\]user:rid:lm(32hex):nt(32hex):::
+	nxcSAMDumpRegex = regexp.MustCompile(`^([^:\s]+):(\d+):([0-9a-fA-F]{32}):([0-9a-fA-F]{32}):::\s*$`)
 )
+
+const emptyNTHash = "31d6cfe0d16ae931b73c59d7e0c089c0"
 
 // LooksLikeNetExec quickly checks whether a text file contains structured NetExec / CrackMapExec lines.
 func LooksLikeNetExec(raw []byte) bool {
@@ -126,6 +131,9 @@ func Parse(raw []byte, _ model.SourceMeta) ([]model.GraphMutation, error) {
 
 		case strings.HasPrefix(body, "[-]"):
 			_ = parseAuthLine(&mut, seenNodes, seenEdges, svcKey, strings.TrimSpace(body[3:]), false)
+
+		case nxcSAMDumpRegex.MatchString(body):
+			parseSAMDumpLine(&mut, seenNodes, seenEdges, hostKey, svcKey, body)
 
 		case protoMod == "SMB":
 			parseShareLine(&mut, seenNodes, seenEdges, svcKey, ip, body, lastValidIdentByHost[hostKey])
@@ -454,6 +462,97 @@ func parseShareLine(
 			Confidence: 90,
 		})
 	}
+}
+
+func parseSAMDumpLine(
+	mut *model.GraphMutation,
+	seenNodes map[string]bool,
+	seenEdges map[string]bool,
+	hostKey, svcKey, body string,
+) {
+	m := nxcSAMDumpRegex.FindStringSubmatch(body)
+	if m == nil {
+		return
+	}
+	principal, rid, lmHash, ntHash := m[1], m[2], strings.ToLower(m[3]), strings.ToLower(m[4])
+	scope := "local"
+	username := strings.TrimSpace(principal)
+	if slashIdx := strings.IndexAny(username, `\/`); slashIdx > 0 {
+		scope = username[:slashIdx]
+		username = username[slashIdx+1:]
+	}
+	if username == "" {
+		return
+	}
+
+	idKey := canon.IdentityKey(scope, username)
+	idLabel := username
+	if scope != "local" {
+		idLabel = scope + `\` + username
+	}
+	if !seenNodes[idKey] {
+		seenNodes[idKey] = true
+		mut.Nodes = append(mut.Nodes, model.NodeInput{
+			Type:         model.NodeIdentity,
+			CanonicalKey: idKey,
+			Label:        idLabel,
+			Properties: map[string]any{
+				"scope":    scope,
+				"username": username,
+				"rid":      rid,
+			},
+		})
+	}
+
+	if strings.EqualFold(ntHash, emptyNTHash) {
+		return
+	}
+
+	fullPair := lmHash + ":" + ntHash
+	secKey := canon.SecretKey("ntlm_hash", ntHash)
+	if !seenNodes[secKey] {
+		seenNodes[secKey] = true
+		mut.Nodes = append(mut.Nodes, model.NodeInput{
+			Type:         model.NodeSecret,
+			CanonicalKey: secKey,
+			Label:        fmt.Sprintf("%s (ntlm_hash)", idLabel),
+			Properties: map[string]any{
+				"scope":        scope,
+				"username":     username,
+				"secret_type":  "ntlm_hash",
+				"secret_value": ntHash,
+				"lm_nt_pair":   fullPair,
+				"rid":          rid,
+			},
+			Aliases: []model.AliasInput{
+				{Type: model.AliasSecretHash, Value: canon.NormalizeHashValue(ntHash)},
+				{Type: model.AliasSecretHash, Value: canon.NormalizeHashValue(fullPair)},
+			},
+		})
+	}
+
+	addEdgeOnce(mut, seenEdges, model.EdgeInput{
+		SourceKey:  secKey,
+		TargetKey:  idKey,
+		Relation:   model.RelBelongsTo,
+		Status:     model.StatusDiscovered,
+		Confidence: 95,
+	})
+	addEdgeOnce(mut, seenEdges, model.EdgeInput{
+		SourceKey:  secKey,
+		TargetKey:  hostKey,
+		Relation:   model.RelLeakedFrom,
+		Status:     model.StatusDiscovered,
+		Confidence: 95,
+	})
+	addEdgeOnce(mut, seenEdges, model.EdgeInput{
+		SourceKey:  secKey,
+		TargetKey:  svcKey,
+		Relation:   model.RelAuthenticatesTo,
+		Status:     model.StatusDiscovered,
+		Confidence: 85,
+		Properties: map[string]any{"source": "netexec-dump"},
+	})
 }
 
 func addEdgeOnce(mut *model.GraphMutation, seen map[string]bool, ed model.EdgeInput) {

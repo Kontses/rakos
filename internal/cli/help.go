@@ -118,7 +118,7 @@ Options:
 	case "ingest":
 		a.printHelpBlock(`Usage: rakos ingest <file_or_dir>
 
-Automatically detects and ingests structured scan outputs (Nmap XML, ffuf JSON, Nuclei JSONL, NetExec log, Certipy JSON, Hashcat potfile) with SHA-256/offset idempotency.
+Automatically detects and ingests scan outputs (Nmap XML + fallback .nmap/.gnmap, ffuf JSON, Nuclei JSONL, NetExec logs & --sam/--ntds dumps, Impacket secretsdump, Certipy JSON, Hashcat potfile) with SHA-256/offset idempotency.
 
 Examples:
   rakos ingest recon/nmap_initial.xml
@@ -135,14 +135,29 @@ Example:
 		return true
 
 	case "watch":
-		a.printHelpBlock(`Usage: rakos watch [dir] [--settle 750ms] [--ui] [--ui-port 8484]
+		a.printHelpBlock(`Usage: rakos watch [dir] [--daemon | --status | --stop] [--log <file>] [--settle 750ms] [--ui]
 
-Passively watches the target workspace via fsnotify and automatically ingests new scan outputs once file writes settle.
+Passively watches the target workspace via fsnotify, logs unsupported files dropped into recon/, and automatically ingests completed scan outputs once file writes settle.
 
 Options:
+  --daemon              Detach watcher in the background (PID & logs stored in .rakos/)
+  --status              Check background watcher PID status and recent log tail
+  --stop                Gracefully stop the background watcher daemon
+  --log <file>          Write watcher output/warnings to a log file
   --settle <duration>   File write settle/debounce window (default: 750ms)
   --ui                  Start the optional local Graph UI alongside the watcher on 127.0.0.1
   --ui-port <port>      Listen port for the Graph UI (default: 8484)`)
+		return true
+
+	case "doctor", "audit":
+		a.printHelpBlock(`Usage: rakos doctor [--json]
+
+Performs a read-only diagnostic check on the active target workspace:
+  - Database permissions (0600 OpSec check), node/edge counts, and last ingest timestamp
+  - Background watcher daemon status (.rakos/watch.pid) and Graph UI /api/health probe
+  - Orphaned or unsupported files left unparsed inside recon/
+  - Identities missing secrets (identity_only) & hosts with known credentials but access_level=NONE
+  - Linux capabilities on nmap that interfere with proxychains LD_PRELOAD`)
 		return true
 
 	case "ui", "gui":

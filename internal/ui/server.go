@@ -55,6 +55,7 @@ func (s *Server) Handler() (http.Handler, error) {
 	}
 
 	mux := http.NewServeMux()
+	mux.HandleFunc("/api/health", s.handleHealth)
 	mux.HandleFunc("/api/meta", s.handleMeta)
 	mux.HandleFunc("/api/search", s.handleSearch)
 	mux.HandleFunc("/api/graph/topology", s.handleTopology)
@@ -106,6 +107,29 @@ func (s *Server) ListenAndServe(ctx context.Context) error {
 
 func (s *Server) openStore() (*store.Store, error) {
 	return store.Open(s.cfg.DBPath)
+}
+
+func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
+	st, err := s.openStore()
+	if err != nil {
+		writeErr(w, http.StatusServiceUnavailable, err)
+		return
+	}
+	defer st.Close()
+
+	stats, err := st.Stats(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusServiceUnavailable, err)
+		return
+	}
+
+	writeJSONResp(w, map[string]any{
+		"status":         "ok",
+		"db_path":        filepath.ToSlash(s.cfg.DBPath),
+		"total_nodes":    stats.TotalNodes,
+		"total_edges":    stats.TotalEdges,
+		"total_evidence": stats.TotalEvidence,
+	})
 }
 
 func (s *Server) handleMeta(w http.ResponseWriter, r *http.Request) {

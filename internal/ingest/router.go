@@ -19,8 +19,10 @@ import (
 	"github.com/Kontses/rakos/internal/parser/ffuf"
 	"github.com/Kontses/rakos/internal/parser/netexec"
 	"github.com/Kontses/rakos/internal/parser/nmap"
+	"github.com/Kontses/rakos/internal/parser/nmaptext"
 	"github.com/Kontses/rakos/internal/parser/nuclei"
 	"github.com/Kontses/rakos/internal/parser/potfile"
+	"github.com/Kontses/rakos/internal/parser/secretsdump"
 )
 
 var (
@@ -34,13 +36,15 @@ var (
 type FileFormat string
 
 const (
-	FormatUnknown FileFormat = ""
-	FormatNmapXML FileFormat = "nmap"
-	FormatFfuf    FileFormat = "ffuf"
-	FormatNuclei  FileFormat = "nuclei"
-	FormatNetExec FileFormat = "netexec"
-	FormatCertipy FileFormat = "certipy"
-	FormatPotfile FileFormat = "potfile"
+	FormatUnknown     FileFormat = ""
+	FormatNmapXML     FileFormat = "nmap"
+	FormatNmapText    FileFormat = "nmap_text"
+	FormatFfuf        FileFormat = "ffuf"
+	FormatNuclei      FileFormat = "nuclei"
+	FormatNetExec     FileFormat = "netexec"
+	FormatCertipy     FileFormat = "certipy"
+	FormatPotfile     FileFormat = "potfile"
+	FormatSecretsDump FileFormat = "secretsdump"
 )
 
 // FileReport describes the ingestion result for a single file.
@@ -80,6 +84,31 @@ func ShouldIgnorePath(path string) bool {
 		}
 	}
 	return false
+}
+
+// HasSiblingNmapXML επιστρέφει true αν δίπλα σε ένα αρχείο .nmap ή .gnmap υπάρχει ήδη το αντίστοιχο .xml (από -oA),
+// ώστε να αποφεύγεται διπλό ingestion ενώ ταυτόχρονα να υποστηρίζονται μεμονωμένα -oN / -oG αρχεία.
+func HasSiblingNmapXML(path string) bool {
+	ext := strings.ToLower(filepath.Ext(path))
+	if ext != ".nmap" && ext != ".gnmap" {
+		return false
+	}
+	xmlSibling := strings.TrimSuffix(path, filepath.Ext(path)) + ".xml"
+	info, err := os.Stat(xmlSibling)
+	return err == nil && !info.IsDir()
+}
+
+// ShouldSkipIngestionPath εφαρμόζει το ShouldIgnorePath, επιτρέποντας όμως orphan .nmap / .gnmap αρχεία
+// όταν ΔΕΝ υπάρχει δίπλα τους αντίστοιχο .xml αρχείο.
+func ShouldSkipIngestionPath(path string) bool {
+	lower := strings.ToLower(filepath.Base(path))
+	if strings.HasSuffix(lower, ".nmap") || strings.HasSuffix(lower, ".gnmap") {
+		return HasSiblingNmapXML(path)
+	}
+	if lower == "commands.jsonl" {
+		return true
+	}
+	return ShouldIgnorePath(path)
 }
 
 // DetectFormat inspects file content and extension for deterministic tool identification
@@ -148,6 +177,19 @@ func DetectFormat(path string, raw []byte) (FileFormat, error) {
 		return FormatNetExec, nil
 	}
 
+	// 5. Έλεγχος Impacket secretsdump (SAM / NTDS / DCC2 hashes).
+	if secretsdump.LooksLikeSecretsDump(trimmed) {
+		return FormatSecretsDump, nil
+	}
+
+	// 6. Fallback έλεγχος Nmap Normal (-oN / stdout) ή Grepable (-oG / .gnmap).
+	if complete, matched := nmaptext.LooksLikeNmapText(trimmed); matched {
+		if !complete {
+			return FormatNmapText, ErrFileIncomplete
+		}
+		return FormatNmapText, nil
+	}
+
 	return FormatUnknown, ErrUnsupportedFile
 }
 
@@ -176,7 +218,7 @@ func isNucleiLine(line []byte) bool {
 
 // IngestFile reads, detects, and ingests a single file into the Graph Engine.
 func (r *Router) IngestFile(ctx context.Context, filePath string) (FileReport, error) {
-	if ShouldIgnorePath(filePath) {
+	if ShouldSkipIngestionPath(filePath) {
 		return FileReport{FilePath: filePath}, ErrUnsupportedFile
 	}
 
@@ -220,6 +262,10 @@ func (r *Router) IngestFile(ctx context.Context, filePath string) (FileReport, e
 		res, err = r.eng.IngestSnapshot(ctx, raw, meta, certipy.Parse)
 	case FormatPotfile:
 		res, err = r.eng.IngestStreamingJSONL(ctx, raw, meta, potfile.Parse)
+	case FormatSecretsDump:
+		res, err = r.eng.IngestStreamingJSONL(ctx, raw, meta, secretsdump.Parse)
+	case FormatNmapText:
+		res, err = r.eng.IngestSnapshot(ctx, raw, meta, nmaptext.Parse)
 	default:
 		return FileReport{FilePath: cleanPath}, ErrUnsupportedFile
 	}
@@ -260,7 +306,7 @@ func (r *Router) IngestPath(ctx context.Context, targetPath string) ([]FileRepor
 			}
 			return nil
 		}
-		if !ShouldIgnorePath(path) {
+		if !ShouldSkipIngestionPath(path) {
 			candidateFiles = append(candidateFiles, path)
 		}
 		return nil

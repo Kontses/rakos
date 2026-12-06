@@ -96,6 +96,8 @@ func (a *App) Run(ctx context.Context, args []string) error {
 		return a.cmdIngest(ctx, dbPath, subArgs)
 	case "watch":
 		return a.cmdWatch(ctx, dbPath, subArgs)
+	case "doctor", "audit":
+		return a.cmdDoctor(ctx, dbPath, subArgs)
 	case "status":
 		return a.cmdStatus(ctx, dbPath, subArgs)
 	case "hosts":
@@ -308,8 +310,20 @@ func (a *App) cmdWatch(ctx context.Context, dbPath string, args []string) error 
 	settle := fs.Duration("settle", 750*time.Millisecond, "file write settle/debounce window")
 	withUI := fs.Bool("ui", false, "optionally launch the local Graph UI alongside the watcher (127.0.0.1)")
 	uiPort := fs.Int("ui-port", 8484, "listen port for the optional Graph UI when --ui is passed")
+	daemonMode := fs.Bool("daemon", false, "run watcher detached in the background (.rakos/watch.pid)")
+	statusMode := fs.Bool("status", false, "show status and recent log of the background watcher daemon")
+	stopMode := fs.Bool("stop", false, "stop the running background watcher daemon")
+	logPath := fs.String("log", "", "optional log file path for watcher events")
+	asJSON := fs.Bool("json", false, "output --status in JSON format")
 	if err := fs.Parse(reorderFlagsFirst(args)); err != nil {
 		return err
+	}
+
+	if *stopMode {
+		return a.stopWatchDaemon(dbPath)
+	}
+	if *statusMode {
+		return a.printWatchDaemonStatus(dbPath, *asJSON)
 	}
 
 	watchDir := "."
@@ -324,6 +338,22 @@ func (a *App) cmdWatch(ctx context.Context, dbPath string, args []string) error 
 		return fmt.Errorf("%q is not a directory", watchDir)
 	}
 
+	if *daemonMode {
+		return a.startWatchDaemon(dbPath, watchDir, *settle, *withUI, *uiPort, *logPath)
+	}
+
+	outWriter := a.Out
+	errWriter := a.Err
+	if strings.TrimSpace(*logPath) != "" {
+		lf, lErr := os.OpenFile(*logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+		if lErr != nil {
+			return fmt.Errorf("open log file %s: %w", *logPath, lErr)
+		}
+		defer lf.Close()
+		outWriter = io.MultiWriter(a.Out, lf)
+		errWriter = io.MultiWriter(a.Err, lf)
+	}
+
 	st, eng, err := openEngine(dbPath)
 	if err != nil {
 		return err
@@ -336,12 +366,17 @@ func (a *App) cmdWatch(ctx context.Context, dbPath string, args []string) error 
 		SettleWindow: *settle,
 		OnIngested: func(rep ingest.FileReport) {
 			now := time.Now().Format("15:04:05")
-			fmt.Fprintf(a.Out, "[%s] + [%s] %s -> nodes: %d, edges: %d (%s)\n",
+			fmt.Fprintf(outWriter, "[%s] + [%s] %s -> nodes: %d, edges: %d (%s)\n",
 				now, rep.Format, rep.FilePath, rep.Result.NodesTouched, rep.Result.EdgesTouched, rep.Result.EvidenceID)
+		},
+		OnIgnored: func(path string) {
+			now := time.Now().Format("15:04:05")
+			fmt.Fprintf(errWriter, "[%s] ? ignored unsupported file %s (tip: use -oX/-of json/--log or 'rakos attach')\n",
+				now, filepath.ToSlash(path))
 		},
 		OnError: func(path string, err error) {
 			now := time.Now().Format("15:04:05")
-			fmt.Fprintf(a.Err, "[%s] ! error on %s: %v\n", now, path, err)
+			fmt.Fprintf(errWriter, "[%s] ! error on %s: %v\n", now, path, err)
 		},
 	})
 
@@ -356,13 +391,13 @@ func (a *App) cmdWatch(ctx context.Context, dbPath string, args []string) error 
 		})
 		go func() {
 			if uErr := uiSrv.ListenAndServe(sigCtx); uErr != nil {
-				fmt.Fprintf(a.Err, "[!] Graph UI error: %v\n", uErr)
+				fmt.Fprintf(errWriter, "[!] Graph UI error: %v\n", uErr)
 			}
 		}()
-		fmt.Fprintf(a.Out, "Rakos Graph UI listening on http://%s\n", uiAddr)
+		fmt.Fprintf(outWriter, "Rakos Graph UI listening on http://%s\n", uiAddr)
 	}
 
-	fmt.Fprintf(a.Out, "Rakos Watcher active on %q (database: %s, settle: %s). Press Ctrl+C to stop.\n",
+	fmt.Fprintf(outWriter, "Rakos Watcher active on %q (database: %s, settle: %s). Press Ctrl+C to stop.\n",
 		filepath.Clean(watchDir), dbPath, settle.String())
 	return w.Run(sigCtx)
 }
@@ -883,7 +918,8 @@ func isBooleanFlag(f string) bool {
 	case "--json", "-json", "--verified", "-verified", "--expose-secrets", "-expose-secrets",
 		"--reveal", "-reveal", "--agy", "-agy", "--include-raw-secrets", "-include-raw-secrets",
 		"--verified-only", "-verified-only", "--open", "-open", "--ui", "-ui",
-		"--wrap", "-wrap", "--wrap-tools", "-wrap-tools":
+		"--wrap", "-wrap", "--wrap-tools", "-wrap-tools",
+		"--daemon", "-daemon", "--status", "-status", "--stop", "-stop":
 		return true
 	default:
 		return false
@@ -991,9 +1027,9 @@ Workspace, Shell Integration & Updates:
 
 Tier 1 — Command Capture, Passive Ingestion, AI Server & Graph UI:
   run [--] <cmd> [args...]       Run any tool with auto-injected output flags (-oX/--log/-of json) & ingest on exit
-  ingest <file_or_dir>           Ingest structured outputs (nmap, ffuf, nuclei, netexec, certipy, potfile)
+  ingest <file_or_dir>           Ingest outputs (nmap XML/text/gnmap, ffuf, nuclei, nxc, secretsdump, certipy, potfile)
   import-nxc <db> [--subnet C]   Safely import (read-only) from a NetExec SQLite DB with scope filtering
-  watch [dir] [--ui]             Passively watch directory (optionally pass --ui for local Graph UI)
+  watch [dir] [--daemon|--ui]    Passively watch workspace (--daemon, --status, --stop, --log)
   ui [--port 8484] [--open]      Launch optional visual Graph UI (127.0.0.1, Query-First 4 Lenses)
   mcp [--include-raw-secrets]    Start MCP server (JSON-RPC 2.0 over stdio for agy / Ollama)
 
@@ -1009,6 +1045,7 @@ Tier 3 — Raw Artifacts & Finding Promotion:
   promote <artifact> --title T   Promote artifact to VERIFIED finding (PRIVESC, AD_ABUSE) with provenance
 
 Queries, Triage & Reporting:
+  doctor [--json]                Audit DB/watcher/UI health, unparsed recon files, identity_only & pivot gaps
   status / hosts / pivots        View graph summary, host inventory, and active pivot routes
   findings [--status S]          List findings with category (VULN, PRIVESC, AD_ABUSE, MISCONFIG)
   creds [--reveal] / gaps        List identities & redacted secrets (--reveal for cleartext) and pivot gaps

@@ -19,6 +19,7 @@ type Config struct {
 	SettleWindow time.Duration
 	TickInterval time.Duration
 	OnIngested   func(rep ingest.FileReport)
+	OnIgnored    func(path string)
 	OnError      func(path string, err error)
 }
 
@@ -127,7 +128,7 @@ func (w *Watcher) handleFSEvent(fsw *fsnotify.Watcher, pending map[string]*pendi
 		}
 		_ = addWatchRecursive(fsw, cleanPath)
 		_ = filepath.WalkDir(cleanPath, func(p string, d fs.DirEntry, walkErr error) error {
-			if walkErr != nil || d.IsDir() || ingest.ShouldIgnorePath(p) {
+			if walkErr != nil || d.IsDir() || ingest.ShouldSkipIngestionPath(p) {
 				return nil
 			}
 			if st, sErr := d.Info(); sErr == nil {
@@ -138,7 +139,7 @@ func (w *Watcher) handleFSEvent(fsw *fsnotify.Watcher, pending map[string]*pendi
 		return
 	}
 
-	if ingest.ShouldIgnorePath(cleanPath) {
+	if ingest.ShouldSkipIngestionPath(cleanPath) {
 		return
 	}
 	touchPending(pending, cleanPath, info.Size(), info.ModTime())
@@ -199,7 +200,11 @@ func (w *Watcher) processSettledFiles(ctx context.Context, pending map[string]*p
 				continue
 			}
 			delete(pending, path)
-			if !errors.Is(err, ingest.ErrUnsupportedFile) && w.cfg.OnError != nil {
+			if errors.Is(err, ingest.ErrUnsupportedFile) {
+				if w.cfg.OnIgnored != nil && !ingest.ShouldSkipIngestionPath(path) {
+					w.cfg.OnIgnored(path)
+				}
+			} else if w.cfg.OnError != nil {
 				w.cfg.OnError(path, err)
 			}
 			continue
