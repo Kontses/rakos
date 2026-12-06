@@ -26,19 +26,21 @@ echo "[*] Building standalone static binary (rakos)..."
 mkdir -p dist
 go build -trimpath -ldflags="-s -w" -o dist/rakos ./cmd/rakos
 
+# Atomic binary installation (install to .rakos.new + mv -f) to prevent ETXTBSY ("Text file busy")
+# when upgrading while 'rakos update', 'rakos watch --daemon', or 'rakos mcp' is running.
 INSTALL_DIR="/usr/local/bin"
 if [ -w "$INSTALL_DIR" ]; then
-    cp dist/rakos "$INSTALL_DIR/rakos"
-    chmod +x "$INSTALL_DIR/rakos"
+    install -m 0755 dist/rakos "$INSTALL_DIR/.rakos.new"
+    mv -f "$INSTALL_DIR/.rakos.new" "$INSTALL_DIR/rakos"
 elif command -v sudo >/dev/null 2>&1; then
     echo "[*] Installing rakos to /usr/local/bin/rakos..."
-    sudo cp dist/rakos "$INSTALL_DIR/rakos"
-    sudo chmod +x "$INSTALL_DIR/rakos"
+    sudo install -m 0755 dist/rakos "$INSTALL_DIR/.rakos.new"
+    sudo mv -f "$INSTALL_DIR/.rakos.new" "$INSTALL_DIR/rakos"
 else
     INSTALL_DIR="$HOME/.local/bin"
     mkdir -p "$INSTALL_DIR"
-    cp dist/rakos "$INSTALL_DIR/rakos"
-    chmod +x "$INSTALL_DIR/rakos"
+    install -m 0755 dist/rakos "$INSTALL_DIR/.rakos.new"
+    mv -f "$INSTALL_DIR/.rakos.new" "$INSTALL_DIR/rakos"
     echo "[!] Installed to $INSTALL_DIR/rakos (make sure $INSTALL_DIR is in your PATH)."
 fi
 

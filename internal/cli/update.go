@@ -243,13 +243,22 @@ func (a *App) updateFromGitHubRelease(ctx context.Context) error {
 
 	if runtime.GOOS != "windows" {
 		if err := copyBinary(binPath, exePath); err != nil {
-			// If elevated privileges are required (e.g., /usr/local/bin/rakos), fall back to sudo cp
-			sudoCmd := exec.CommandContext(ctx, "sudo", "cp", binPath, exePath)
-			sudoCmd.Stdin = os.Stdin
-			sudoCmd.Stdout = a.Out
-			sudoCmd.Stderr = a.Err
-			if sErr := sudoCmd.Run(); sErr != nil {
-				return fmt.Errorf("replace %s: %w", exePath, sErr)
+			// Αν απαιτείται sudo (π.χ. /usr/local/bin/rakos), κάνουμε atomic install + mv -f
+			// αντί για σκέτο cp ώστε να αποφευχθεί το ETXTBSY ("Text file busy") σε ενεργή διεργασία.
+			tmpTarget := exePath + ".new"
+			instCmd := exec.CommandContext(ctx, "sudo", "install", "-m", "0755", binPath, tmpTarget)
+			instCmd.Stdin = os.Stdin
+			instCmd.Stdout = a.Out
+			instCmd.Stderr = a.Err
+			if sErr := instCmd.Run(); sErr != nil {
+				return fmt.Errorf("stage %s: %w", tmpTarget, sErr)
+			}
+			mvCmd := exec.CommandContext(ctx, "sudo", "mv", "-f", tmpTarget, exePath)
+			mvCmd.Stdin = os.Stdin
+			mvCmd.Stdout = a.Out
+			mvCmd.Stderr = a.Err
+			if mErr := mvCmd.Run(); mErr != nil {
+				return fmt.Errorf("replace %s: %w", exePath, mErr)
 			}
 		}
 	} else {
