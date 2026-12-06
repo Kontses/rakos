@@ -127,11 +127,11 @@ func (a *App) Run(ctx context.Context, args []string) error {
 	case "route":
 		return a.cmdRoute(ctx, dbPath, subArgs)
 	case "suggest", "suggestions":
-		return a.cmdSuggest(ctx, dbPath, subArgs)
+		return a.cmdSuggest(dbPath, subArgs)
 	case "accept":
 		return a.cmdAcceptSuggestion(ctx, dbPath, subArgs)
 	case "reject":
-		return a.cmdRejectSuggestion(ctx, dbPath, subArgs)
+		return a.cmdRejectSuggestion(dbPath, subArgs)
 	case "import-nxc":
 		return a.cmdImportNXC(ctx, dbPath, subArgs)
 	case "attach":

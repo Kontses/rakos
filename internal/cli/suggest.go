@@ -346,7 +346,7 @@ func maskFlagPreview(f string) string {
 	return f[:6] + "..." + f[len(f)-4:]
 }
 
-func (a *App) cmdSuggest(ctx context.Context, dbPath string, args []string) error {
+func (a *App) cmdSuggest(dbPath string, args []string) error {
 	fsFlags := flag.NewFlagSet("suggest", flag.ContinueOnError)
 	fsFlags.SetOutput(a.Err)
 	showAll := fsFlags.Bool("all", false, "include ACCEPTED and REJECTED suggestions")
@@ -454,7 +454,7 @@ func (a *App) cmdAcceptSuggestion(ctx context.Context, dbPath string, args []str
 	return saveSuggestionsQueue(dbPath, list)
 }
 
-func (a *App) cmdRejectSuggestion(_ context.Context, dbPath string, args []string) error {
+func (a *App) cmdRejectSuggestion(dbPath string, args []string) error {
 	fsFlags := flag.NewFlagSet("reject", flag.ContinueOnError)
 	fsFlags.SetOutput(a.Err)
 	rejectAll := fsFlags.Bool("all", false, "reject all PENDING suggestions")
