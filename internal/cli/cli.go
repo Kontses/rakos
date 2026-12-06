@@ -120,8 +120,18 @@ func (a *App) Run(ctx context.Context, args []string) error {
 		return a.cmdCredAction(ctx, dbPath, subArgs)
 	case "add":
 		return a.cmdAddDispatcher(ctx, dbPath, subArgs)
+	case "pivot":
+		return a.cmdPivotDispatcher(ctx, dbPath, subArgs)
 	case "pivots":
 		return a.cmdPivots(ctx, dbPath, subArgs)
+	case "route":
+		return a.cmdRoute(ctx, dbPath, subArgs)
+	case "suggest", "suggestions":
+		return a.cmdSuggest(ctx, dbPath, subArgs)
+	case "accept":
+		return a.cmdAcceptSuggestion(ctx, dbPath, subArgs)
+	case "reject":
+		return a.cmdRejectSuggestion(ctx, dbPath, subArgs)
 	case "import-nxc":
 		return a.cmdImportNXC(ctx, dbPath, subArgs)
 	case "attach":
@@ -919,7 +929,8 @@ func isBooleanFlag(f string) bool {
 		"--reveal", "-reveal", "--agy", "-agy", "--include-raw-secrets", "-include-raw-secrets",
 		"--verified-only", "-verified-only", "--open", "-open", "--ui", "-ui",
 		"--wrap", "-wrap", "--wrap-tools", "-wrap-tools",
-		"--daemon", "-daemon", "--status", "-status", "--stop", "-stop":
+		"--daemon", "-daemon", "--status", "-status", "--stop", "-stop",
+		"--apply", "-apply", "--all", "-all":
 		return true
 	default:
 		return false
@@ -1040,13 +1051,17 @@ Tier 2 — Micro-CLI (Fast One-Line Loot & Pivot Mutations):
   add pivot --subnet C --via IP  Record pivot route (--tool ligolo-ng, --interface, --proxy)
   add local-port --host IP ...   Record internal 127.0.0.1 listener (LOCAL_ONLY)
 
-Tier 3 — Raw Artifacts & Finding Promotion:
+Tier 3 — Raw Artifacts, Suggestion Queue & Finding Promotion:
+  suggest [--all]                Scan loot/evidence/transcripts & review pending flags/keys/secrets
+  accept / reject <id|--all>     Commit or dismiss queued loot suggestions without false-positive noise
   attach <file> --target IP      Attach raw file (linpeas, winpeas, .kdbx, flag) with SHA-256 hash
   promote <artifact> --title T   Promote artifact to VERIFIED finding (PRIVESC, AD_ABUSE) with provenance
 
-Queries, Triage & Reporting:
+Queries, Multi-Hop Routing, Triage & Reporting:
   doctor [--json]                Audit DB/watcher/UI health, unparsed recon files, identity_only & pivot gaps
-  status / hosts / pivots        View graph summary, host inventory, and active pivot routes
+  pivot scan [--from-file F]     Discover local tunnels/SOCKS health or dual-homed NICs (--apply)
+  route <target_ip>              Compute full multi-hop pivot chain & ready-to-run proxychains/nmap commands
+  status / hosts / pivots        View graph summary, host inventory, and multi-hop pivot routes
   findings [--status S]          List findings with category (VULN, PRIVESC, AD_ABUSE, MISCONFIG)
   creds [--reveal] / gaps        List identities & redacted secrets (--reveal for cleartext) and pivot gaps
   trace <target> [--hops 2]      Cycle-safe, token-budgeted subgraph around a target node

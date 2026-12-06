@@ -25,8 +25,11 @@ Attach raw files such as LinPEAS, WinPEAS, configs, or flags with SHA-256 proven
 .B init [\fIdir\fR] [\-\-agy] [\-\-no\-notes]
 Initialize engagement workspace (\fBrecon/\fR, \fBexploits/\fR, \fBloot/\fR, \fBevidence/\fR), structured \fBnotes.md\fR template, \fBengagement.db\fR, and optional Antigravity AI skill.
 .TP
-.B shell [zsh|bash|powershell]
-Emit shell integration functions (\fBmktarget\fR, \fBsettarget\fR, \fBlstargets\fR, \fBcltarget\fR) and tab-completions. Automatically installed into \fB~/.zshrc\fR and \fB~/.bashrc\fR by \fBscripts/install.sh\fR.
+.B shell [zsh|bash|powershell] [\-\-wrap]
+Emit shell integration functions (\fBmktarget\fR, \fBsettarget\fR, \fBlstargets\fR, \fBcltarget\fR, \fBrk\fR) and tab-completions. Pass \fB\-\-wrap\fR to transparently wrap \fBnmap\fR, \fBffuf\fR, \fBnuclei\fR, and \fBnxc\fR inside active workspaces.
+.TP
+.B run [\-\-dry\-run] [\-\-no\-inject] [\-\-] \fIcommand\fR [\fIargs...\fR]
+Execute any command while streaming live stdout/stderr, auto-injecting structured output flags when omitted, recording \fBrecon/commands.jsonl\fR, and synchronously ingesting results on exit.
 .TP
 .B target <mk|set|list|dirs> [\fIquery\fR]
 Path-aware target workspace creation, recursive lookup across any nested subdirectories under \fB~/Targets\fR, and target listing.
@@ -40,8 +43,17 @@ Deterministically parse and ingest a structured scan file or directory recursive
 .B import\-nxc \fIdb_path\fR [\-\-subnet \fICIDR\fR] [\-\-host \fIIP\fR]
 Safely import hosts, users, and shares read-only from a NetExec SQLite database filtered to the current scope.
 .TP
-.B watch [\fIdir\fR] [\-\-settle \fI750ms\fR] [\-\-ui]
-Passively watch workspace directories using debounce settling windows and ingest files automatically.
+.B watch [\fIdir\fR] [\-\-daemon | \-\-status | \-\-stop] [\-\-settle \fI750ms\fR] [\-\-ui]
+Passively watch workspace directories (foreground or detached daemon in \fB.rakos/\fR), warn on unsupported files in \fBrecon/\fR, and ingest files automatically.
+.TP
+.B doctor [\-\-json]
+Audit database permissions, watcher/UI health, unparsed \fBrecon/\fR files, \fBidentity_only\fR entries, pending pivot opportunities, and Linux \fBnmap\fR capability pitfalls.
+.TP
+.B pivot scan [\-\-from\-file \fIpath\fR] [\-\-via \fIIP\fR] [\-\-apply] | route \fItarget_ip\fR
+Discover local tunnels/SOCKS health or dual-homed host NICs from \fBip a\fR / \fBipconfig\fR, and compute full multi-hop pivot chains with ready-to-run \fBproxychains\fR commands.
+.TP
+.B suggest [\-\-all] | accept \fIid|\-\-all\fR | reject \fIid|\-\-all\fR
+Scan \fBloot/\fR, \fBevidence/\fR, and transcripts for high-confidence flags, SSH private keys, \fB.kdbx\fR vaults, and config secrets using a review queue without auto-committing noise.
 .TP
 .B ui [\-\-port \fI8484\fR] [\-\-open]
 Start the optional, offline Query-First Graph Explorer UI bound to \fB127.0.0.1\fR (Topology, Credential Blast Radius, Attack Path, and Side-Panel Inspector).
@@ -49,8 +61,8 @@ Start the optional, offline Query-First Graph Explorer UI bound to \fB127.0.0.1\
 .B mcp [\-\-include\-raw\-secrets]
 Start the JSON-RPC 2.0 Model Context Protocol server over stdio (secrets are redacted by default).
 .TP
-.B status | hosts | pivots | findings | creds | gaps
-Inspect graph statistics, host inventory, active pivot tunnels, categorized findings, credentials, and coverage gaps / unexploited pivots. All support \fB\-\-json\fR.
+.B status | hosts | pivots | findings | creds [\-\-reveal] | gaps
+Inspect graph statistics, host inventory, multi-hop pivot tunnels, categorized findings, redacted-by-default credentials (\fB\-\-reveal\fR for cleartext), and coverage gaps. All support \fB\-\-json\fR.
 .TP
 .B trace [\fItarget\fR] [\-\-hops \fI2\fR] [\-\-max\-nodes \fI40\fR]
 Extract a cycle-safe, priority-scored subgraph around a target host, VHost, or node ID.

@@ -514,6 +514,13 @@ func (a *App) cmdRun(ctx context.Context, dbPath string, args []string) error {
 		tryIngestCandidates([]string{filepath.Clean(transcriptPath)})
 	}
 
+	// Σάρωση του transcript για high-confidence flags, SSH private keys ή net use credentials (Review Queue)
+	if transcriptPath != "" && fileExists(transcriptPath) {
+		if queuedCnt, _, qErr := ScanAndEnqueueWorkspaceSuggestions(dbPath, transcriptPath); qErr == nil && queuedCnt > 0 {
+			fmt.Fprintf(a.Err, "[rakos] * %d new loot/flag suggestion(s) queued -> run 'rakos suggest' to review\n", queuedCnt)
+		}
+	}
+
 	// Καταγραφή του CommandEvent στο recon/commands.jsonl
 	cwd, _ := os.Getwd()
 	appendCommandEvent(filepath.Join(outDir, "commands.jsonl"), CommandEvent{

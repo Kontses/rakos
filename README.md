@@ -29,9 +29,9 @@ Named after *rakos* (a scrap/rag) and the **ragpicker** who pushes his cart coll
 
 | Tier | What It Covers | How It Works |
 | :--- | :--- | :--- |
-| **Tier 1: Auto-Ingest** | `Nmap` (`-oA`/`-oX`), `ffuf` (`-of json`), `Nuclei` (`-jsonl`), `NetExec` (`--log` & scoped SQLite DB), `Certipy` (`-json`), `Hashcat` (`.potfile`) | Passive directory watching (`rakos watch`) or manual `rakos ingest`. `.potfile` entries automatically upgrade matching hashes to `[CRACKED]`. |
-| **Tier 2: Micro-CLI** | Usernames, cleartext secrets, SSH keys, shells, `127.0.0.1` ports, Ligolo/SOCKS pivots | Fast one-liners (`rakos add identity / secret / access / pivot / local-port`). |
-| **Tier 3: Artifacts** | LinPEAS, WinPEAS, `.kdbx`, configs, flags | SHA-256 attachment (`rakos attach`) and selective promotion (`rakos promote`) preserving full evidence provenance. |
+| **Tier 1: Auto-Ingest** | `Nmap` (`-oA`/`-oX` + fallback `.nmap`/`.gnmap`), `ffuf` (`-of json`), `Nuclei` (`-jsonl`), `NetExec` (`--log`, `--sam`/`--ntds` & scoped SQLite DB), `Impacket` (`secretsdump`), `Certipy` (`-json`), `Hashcat` (`.potfile`) | Command-driven capture (`rakos run -- <cmd>` / `rk <cmd>`), background watching (`rakos watch --daemon`), or manual `rakos ingest`. `.potfile` entries automatically upgrade matching hashes to `[CRACKED]`. |
+| **Tier 2: Micro-CLI & Multi-Hop Pivots** | Usernames, cleartext secrets, SSH keys, shells, `127.0.0.1` ports, multi-hop Ligolo/Chisel/SOCKS chains | `rakos pivot scan` (local tunnels & `ip a` / `ipconfig` dual-homed merge), `rakos route <ip>`, and fast one-liners (`rakos add identity / secret / access / pivot / local-port`). |
+| **Tier 3: Artifacts & Suggestion Queue** | LinPEAS, WinPEAS, `.kdbx`, `.env`/`wp-config`, SSH keys, CTF/HTB flags | High-confidence review queue (`rakos suggest` / `accept` / `reject`), SHA-256 attachment (`rakos attach`), and selective promotion (`rakos promote`). |
 
 ---
 
@@ -76,17 +76,20 @@ mktarget 10.10.10.5                 # -> ~/Targets/10.10.10.5
 mktarget Clients/Acme/Web01         # -> ~/Targets/Clients/Acme/Web01 ($TARGET="Web01")
 # (or `cd ~/Targets/Any_Category` first and run `mktarget Web01`!)
 
-# 2. Start passive watching (in a split pane) & run your tools as usual
-rakos watch .
-nmap -sC -sV -oA recon/initial 10.10.10.5
-ffuf -u http://10.10.10.5/FUZZ -w common.txt -of json -o recon/ffuf.json
-nxc smb 10.10.10.5 -u jdoe -p 'Pass!' --shares --log recon/nxc.log
+# 2. Start persistent background watching & run tools without worrying about output flags!
+rakos watch --daemon
+rk nmap -sC -sV 10.10.10.5
+rk ffuf -u http://10.10.10.5/FUZZ -w common.txt
+rk proxychains4 -q nxc smb 172.16.10.0/24 -u jdoe -p 'Pass!' --shares
+# (Optional: enable 'eval "$(rakos shell zsh --wrap)"' so bare nmap/ffuf/nuclei/nxc auto-capture!)
 
-# 3. Jump to any existing target instantly (even 3-5 subdirectories deep!)
-settarget Web01
-lstargets
+# 3. Multi-hop pivot discovery, route computation & health diagnostics
+rakos pivot scan --from-file loot/ipconfig.txt --via 10.10.10.5 --apply
+rakos route 172.16.20.10
+rakos doctor
 
-# 4. Inspect coverage gaps, launch the optional Graph UI & export a SHA-256 provenance report
+# 4. Review queued flags/keys, inspect gaps, launch Graph UI & export SHA-256 report
+rakos suggest && rakos accept --all
 rakos gaps
 rakos ui --open
 rakos export -o report.md
@@ -108,15 +111,19 @@ Run `rakos --help`, `rakos <command> --help`, or `man rakos` (on Linux) for deta
 
 | Command | Description |
 | :--- | :--- |
-| `rakos init [dir] [--agy]` | Create target directories, structured `notes.md`, `engagement.db`, and optional AI Skill. |
-| `rakos shell [zsh\|bash\|pwsh]` | Emit shell integration hooks (`mktarget`, `settarget`, `lstargets`, `cltarget`). |
+| `rakos init [dir] [--agy]` | Create target directories (`0700` on `loot/` & `evidence/`), `notes.md`, `0600` `engagement.db`, and optional AI Skill. |
+| `rakos shell [zsh\|bash\|pwsh] [--wrap]` | Emit shell hooks (`mktarget`, `settarget`, `lstargets`, `cltarget`, `rk`) & optional transparent tool wrappers. |
+| `rakos run [--] <cmd> [args...]` | Auto-inject output flags (`-oX`/`-of json`/`-jsonl`/`--log`), tee stdout/stderr, log JSONL event, and ingest on exit. |
 | `rakos target <mk\|set\|list>` | Path-aware workspace creation, recursive lookup, and target listing under `~/Targets`. |
 | `rakos update [--check]` | Self-update Rakos to the latest version from GitHub. |
-| `rakos watch [dir] [--ui]` | Passively watch directories and auto-ingest completed tool outputs. |
-| `rakos ingest <path>` | Deterministically parse and ingest a file or directory recursively. |
+| `rakos watch [dir] [--daemon\|--status\|--stop]` | Passively watch directories (foreground or detached daemon) and auto-ingest completed tool outputs. |
+| `rakos ingest <path>` | Deterministically parse and ingest a file or directory recursively (`nmap`, `ffuf`, `nuclei`, `nxc`, `secretsdump`, `certipy`, `potfile`). |
 | `rakos import-nxc <db> [--subnet C]` | Read-only scoped import from a NetExec SQLite database. |
-| `rakos status` / `hosts` / `pivots` | Graph summary, host inventory, and active pivot routes. |
-| `rakos creds` / `findings` / `gaps` | Credentials, categorized findings, and coverage gaps / pivot opportunities. |
+| `rakos doctor [--json]` | Audit DB/watcher/UI health, unparsed `recon/` files, `identity_only` gaps, and `nmap` setcap/proxychains pitfalls. |
+| `rakos pivot scan` / `route <ip>` | Discover local tunnels/SOCKS or dual-homed NICs (`--from-file --apply`) and print multi-hop `proxychains`/`nmap` commands. |
+| `rakos status` / `hosts` / `pivots` | Graph summary, host inventory, and multi-hop pivot routes. |
+| `rakos creds [--reveal]` / `findings` / `gaps` | Redacted-by-default credentials (`--reveal` for cleartext), categorized findings, and pivot opportunities. |
+| `rakos suggest` / `accept` / `reject` | Review queue for auto-extracted flags, SSH keys, `.kdbx` vaults, `net use`, and config secrets without false-positive commits. |
 | `rakos trace [target]` | Cycle-safe, priority-scored subgraph around a target host or node. |
 | `rakos add <identity\|secret\|access\|pivot\|local-port>` | Fast manual entry for users, secrets, shells, internal ports, and tunnels. |
 | `rakos attach <file>` / `promote <art>` | Attach raw artifacts with SHA-256 and promote confirmed vectors into findings. |

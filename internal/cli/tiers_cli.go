@@ -175,6 +175,7 @@ func (a *App) cmdAddPivot(ctx context.Context, dbPath string, args []string) err
 	fs.SetOutput(a.Err)
 	subnet := fs.String("subnet", "", "internal subnet CIDR (e.g. 172.16.10.0/24)")
 	via := fs.String("via", "", "IP or ID of the dual-homed pivot host (e.g. 10.10.10.5)")
+	alsoIP := fs.String("also-ip", "", "optional internal NIC IP on the same dual-homed pivot host (e.g. 172.16.10.1)")
 	tool := fs.String("tool", "ligolo-ng", "tunneling tool (ligolo-ng, chisel, ssh)")
 	iface := fs.String("interface", "", "tunnel interface (e.g. ligolo0)")
 	proxy := fs.String("proxy", "", "SOCKS/HTTP proxy URL (e.g. socks5://127.0.0.1:1080)")
@@ -184,7 +185,7 @@ func (a *App) cmdAddPivot(ctx context.Context, dbPath string, args []string) err
 	}
 	effVia := TargetOrEnv(*via)
 	if strings.TrimSpace(*subnet) == "" || effVia == "" {
-		return errors.New("usage: rakos add pivot --subnet <172.16.10.0/24> [--via <ip_or_$TARGET>] [--tool ligolo-ng] [--interface ligolo0] [--proxy socks5://127.0.0.1:1080]")
+		return errors.New("usage: rakos add pivot --subnet <172.16.10.0/24> [--via <ip_or_$TARGET>] [--also-ip <internal_ip>] [--tool ligolo-ng] [--interface ligolo0] [--proxy socks5://127.0.0.1:1080]")
 	}
 
 	st, eng, err := openEngine(dbPath)
@@ -192,6 +193,12 @@ func (a *App) cmdAddPivot(ctx context.Context, dbPath string, args []string) err
 		return err
 	}
 	defer st.Close()
+
+	if strings.TrimSpace(*alsoIP) != "" {
+		if err := eng.AttachHostIPAlias(ctx, effVia, *alsoIP); err != nil {
+			return err
+		}
+	}
 
 	subID, err := eng.AddPivotRoute(ctx, engine.PivotSpec{
 		SubnetCIDR: *subnet,
@@ -254,7 +261,7 @@ func (a *App) cmdPivots(ctx context.Context, dbPath string, args []string) error
 		return err
 	}
 
-	st, _, err := openEngine(dbPath)
+	st, eng, err := openEngine(dbPath)
 	if err != nil {
 		return err
 	}
@@ -273,13 +280,33 @@ func (a *App) cmdPivots(ctx context.Context, dbPath string, args []string) error
 	}
 
 	tw := tabwriter.NewWriter(a.Out, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "SUBNET_ID\tCIDR\tVIA_HOST\tTOOL\tINTERFACE\tPROXY\tHOSTS_COUNT")
+	fmt.Fprintln(tw, "SUBNET_ID\tCIDR\tVIA_HOST\tHOPS\tTOOL\tINTERFACE\tPROXY\tHOSTS_COUNT")
 	for _, p := range pivots {
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%d\n",
-			p.SubnetID, p.CIDR, dashIfEmpty(p.ViaHost), dashIfEmpty(p.PivotTool),
+		hopDepth := 1
+		if sampleIP := sampleProbeIPForCIDR(p.CIDR); sampleIP != "" {
+			if plan, rErr := eng.ResolveRouteToTarget(ctx, sampleIP); rErr == nil && len(plan.Hops) > 0 {
+				hopDepth = len(plan.Hops)
+			}
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%s\t%s\t%s\t%d\n",
+			p.SubnetID, p.CIDR, dashIfEmpty(p.ViaHost), hopDepth, dashIfEmpty(p.PivotTool),
 			dashIfEmpty(p.TunnelIface), dashIfEmpty(p.ProxyURL), p.HostsInSubnet)
 	}
 	return tw.Flush()
+}
+
+func sampleProbeIPForCIDR(cidr string) string {
+	idx := strings.IndexByte(cidr, '/')
+	if idx <= 0 {
+		return ""
+	}
+	baseIP := cidr[:idx]
+	parts := strings.Split(baseIP, ".")
+	if len(parts) == 4 && parts[3] == "0" {
+		parts[3] = "1"
+		return strings.Join(parts, ".")
+	}
+	return baseIP
 }
 
 func (a *App) cmdImportNXC(ctx context.Context, dbPath string, args []string) error {

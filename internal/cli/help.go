@@ -7,7 +7,7 @@ import (
 
 // ManPageRoff is the embedded Linux manual page (man 1 rakos) so `rakos man`
 // works even when only the standalone static binary is installed.
-const ManPageRoff = `.TH RAKOS 1 "November 2026" "Rakos v0.7.0" "User Commands"
+const ManPageRoff = `.TH RAKOS 1 "December 2026" "Rakos v0.8.0" "User Commands"
 .SH NAME
 rakos \- local-first graph state and context engine for penetration testing
 .SH SYNOPSIS
@@ -16,7 +16,9 @@ rakos \- local-first graph state and context engine for penetration testing
 .I command
 [\fIoptions\fR]
 .SH DESCRIPTION
-Rakos passively ingests structured security tool outputs into a portable SQLite WAL database (engagement.db), correlates hosts, VHosts, subnets, identities, secrets, and findings, provides out-of-the-box shell integration (mktarget, settarget, lstargets), and exposes a CLI, an MCP server, and an optional offline Graph UI.
+Rakos captures command-driven sessions (rakos run / rk) and passively ingests structured security tool outputs into a portable 0600 SQLite WAL database (engagement.db), correlates hosts, VHosts, multi-hop pivot chains, identities, secrets, and findings without LLM hallucinations, and exposes a CLI, an MCP server, and an optional offline Graph UI.
+.SH KEY COMMANDS
+run, watch (\-\-daemon), ingest, doctor, pivot scan, route, suggest/accept/reject, creds (\-\-reveal), gaps, trace, ui, mcp, export.
 .SH SEE ALSO
 Run 'rakos --help' or 'rakos help <command>' for detailed subcommand usage.
 `
@@ -218,7 +220,28 @@ Options:
   --json             Output credentials in JSON format`)
 		return true
 
-	case "status", "hosts", "pivots", "findings", "gaps", "trace", "verify", "fp", "oos", "note", "host":
+	case "pivot", "pivots", "route":
+		a.printHelpBlock(`Usage:
+  rakos pivot scan [--from-file <ip_a_or_ipconfig.txt>] [--via <ip>] [--tool ligolo-ng] [--proxy URL] [--apply]
+  rakos route <target_ip_or_vhost> [--json]
+  rakos pivots [--json]
+
+Multi-hop pivot discovery and route resolution:
+  - 'rakos pivot scan' inspects local tunnel interfaces (tun0, ligolo*) & proxychains SOCKS listeners, or parses 'ip a' / 'ip -br a' / 'ipconfig' from a dual-homed pivot host (--from-file) and merges NICs + internal subnets when --apply is passed.
+  - 'rakos route <ip>' traverses the full multi-hop pivot chain (Kali -> Pivot1 -> Pivot2 -> DC) and prints ready-to-run proxychains / nmap / nxc commands.`)
+		return true
+
+	case "suggest", "suggestions", "accept", "reject":
+		a.printHelpBlock(`Usage:
+  rakos suggest [--all] [--json]
+  rakos accept <suggestion_id | --all> [--target <ip_or_$TARGET>]
+  rakos reject <suggestion_id | --all>
+
+High-confidence loot & evidence extractor with a safe review queue (.rakos/suggestions.json):
+  Detects HTB/CTF/32-hex flags (user.txt, root.txt, flag.txt), SSH/PEM private keys, .kdbx/.pfx/.ccache containers, 'net use' credentials, and .env / wp-config secrets without polluting engagement.db until explicitly accepted.`)
+		return true
+
+	case "status", "hosts", "findings", "gaps", "trace", "verify", "fp", "oos", "note", "host":
 		a.printUsage()
 		return true
 	}
