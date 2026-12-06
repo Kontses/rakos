@@ -100,10 +100,14 @@ func TestEndToEndPentestCLIWorkflow(t *testing.T) {
 		t.Fatalf("finding did not appear in FALSE_POSITIVE list: %s", fpOnly)
 	}
 
-	// 7. Verify creds (human analyst sees plaintext secret) & trace (secret is redacted by default).
-	credsOut := runCLI(t, dbPath, "creds")
-	if !strings.Contains(credsOut, "Summer2026!@#") {
-		t.Fatalf("CLI creds should display plaintext secret to the analyst: %s", credsOut)
+	// 7. Έλεγχος creds (by default redacted, με --reveal εμφανίζεται το cleartext) & trace.
+	credsDefault := runCLI(t, dbPath, "creds")
+	if strings.Contains(credsDefault, "Summer2026!@#") || !strings.Contains(credsDefault, "[REDACTED:") {
+		t.Fatalf("CLI creds must redact secrets by default: %s", credsDefault)
+	}
+	credsRevealed := runCLI(t, dbPath, "creds", "--reveal")
+	if !strings.Contains(credsRevealed, "Summer2026!@#") {
+		t.Fatalf("CLI creds --reveal should display plaintext secret to the analyst: %s", credsRevealed)
 	}
 
 	traceJSON := runCLI(t, dbPath, "trace", "10.10.10.5", "--max-nodes", "6", "--json")

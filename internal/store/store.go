@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"os"
 	"strings"
 
 	"github.com/Kontses/rakos/internal/model"
@@ -170,7 +171,30 @@ func Open(dbPath string) (*Store, error) {
 		return nil, fmt.Errorf("applying SQLite schema: %w", err)
 	}
 
+	// Περιορισμός δικαιωμάτων σε 0600 (OpSec hardening για αποφυγή world-readable secrets)
+	if !isMemoryPath(dbPath) {
+		hardenDBPermissions(dbPath)
+	}
+
 	return &Store{db: db, path: dbPath}, nil
+}
+
+// hardenDBPermissions κλειδώνει τα δικαιώματα του αρχείου SQLite (και των WAL/SHM αρχείων) σε 0600.
+func hardenDBPermissions(dbPath string) {
+	cleanPath := dbPath
+	if qIdx := strings.IndexByte(cleanPath, '?'); qIdx >= 0 {
+		cleanPath = cleanPath[:qIdx]
+	}
+	cleanPath = strings.TrimPrefix(cleanPath, "file:")
+	if cleanPath == "" {
+		return
+	}
+	for _, suffix := range []string{"", "-wal", "-shm", "-journal"} {
+		target := cleanPath + suffix
+		if info, err := os.Stat(target); err == nil && !info.IsDir() {
+			_ = os.Chmod(target, 0o600)
+		}
+	}
 }
 
 func isMemoryPath(p string) bool {

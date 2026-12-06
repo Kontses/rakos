@@ -49,9 +49,14 @@ func shouldColorize(w io.Writer, forceColor, disableColor bool) bool {
 	return (info.Mode() & os.ModeCharDevice) != 0
 }
 
-// extractColorFlags strips --color / --no-color flags prior to subcommand parsing.
+// extractColorFlags αφαιρεί τα flags --color / --no-color πριν το subcommand parsing,
+// σταματώντας αυστηρά στο "--" ώστε να μην αλλοιώνονται τα ορίσματα του `rakos run -- <cmd>`.
 func extractColorFlags(args []string) (forceColor bool, disableColor bool, rest []string) {
-	for _, a := range args {
+	for i, a := range args {
+		if a == "--" {
+			rest = append(rest, args[i:]...)
+			break
+		}
 		switch a {
 		case "--color", "--color=always":
 			forceColor = true

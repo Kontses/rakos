@@ -78,8 +78,8 @@ func (a *App) Run(ctx context.Context, args []string) error {
 		return nil
 	}
 
-	// If -h or --help is passed to any subcommand (e.g., `rakos add --help`), print subcommand help and exit 0.
-	if hasHelpFlag(subArgs) {
+	// Αν περαστεί -h ή --help σε subcommand (πριν από τυχόν "--" ή όνομα εντολής στο run), εμφάνισε βοήθεια.
+	if hasHelpFlagForSub(sub, subArgs) {
 		if a.printSubcommandHelp(sub) {
 			return nil
 		}
@@ -90,6 +90,8 @@ func (a *App) Run(ctx context.Context, args []string) error {
 	switch sub {
 	case "init":
 		return a.cmdInit(ctx, dbPath, subArgs)
+	case "run", "exec-capture":
+		return a.cmdRun(ctx, dbPath, subArgs)
 	case "ingest":
 		return a.cmdIngest(ctx, dbPath, subArgs)
 	case "watch":
@@ -147,12 +149,17 @@ func (a *App) Run(ctx context.Context, args []string) error {
 	}
 }
 
-// extractGlobalDBFlag extracts an explicit --db flag if present (otherwise returns "" so Run invokes DiscoverDBPath).
+// extractGlobalDBFlag εξάγει το ρητό --db flag αν υπάρχει, σταματώντας αυστηρά στο "--"
+// ώστε να μην επηρεάζονται τα ορίσματα εξωτερικών εντολών στο `rakos run -- <cmd>`.
 func extractGlobalDBFlag(args []string) (string, []string) {
 	dbPath := ""
 	var cleaned []string
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
+		if arg == "--" {
+			cleaned = append(cleaned, args[i:]...)
+			break
+		}
 		if arg == "--db" && i+1 < len(args) {
 			dbPath = args[i+1]
 			i++
@@ -192,8 +199,16 @@ func (a *App) cmdInit(ctx context.Context, dbPath string, args []string) error {
 
 	for _, subDir := range []string{"recon", "exploits", "loot", "evidence"} {
 		full := filepath.Join(targetDir, subDir)
-		if err := os.MkdirAll(full, 0o755); err != nil {
+		perm := os.FileMode(0o755)
+		// OpSec hardening: οι φάκελοι loot/ και evidence/ παίρνουν 0700
+		if subDir == "loot" || subDir == "evidence" {
+			perm = 0o700
+		}
+		if err := os.MkdirAll(full, perm); err != nil {
 			return fmt.Errorf("create directory %s: %w", full, err)
+		}
+		if subDir == "loot" || subDir == "evidence" {
+			_ = os.Chmod(full, 0o700)
 		}
 	}
 
@@ -475,9 +490,12 @@ func (a *App) cmdCreds(ctx context.Context, dbPath string, args []string) error 
 	fs := flag.NewFlagSet("creds", flag.ContinueOnError)
 	fs.SetOutput(a.Err)
 	asJSON := fs.Bool("json", false, "output in JSON format")
-	if err := fs.Parse(args); err != nil {
+	reveal := fs.Bool("reveal", false, "reveal plaintext secret values instead of [REDACTED]")
+	expose := fs.Bool("expose-secrets", false, "alias for --reveal")
+	if err := fs.Parse(reorderFlagsFirst(args)); err != nil {
 		return err
 	}
+	showRaw := *reveal || *expose
 
 	st, _, err := openEngine(dbPath)
 	if err != nil {
@@ -489,6 +507,11 @@ func (a *App) cmdCreds(ctx context.Context, dbPath string, args []string) error 
 	if err != nil {
 		return err
 	}
+	if !showRaw {
+		for i := range creds {
+			creds[i].SecretValue = MaskSecretValue(creds[i].SecretType, creds[i].SecretValue)
+		}
+	}
 	if *asJSON {
 		return writeJSON(a.Out, creds)
 	}
@@ -497,14 +520,30 @@ func (a *App) cmdCreds(ctx context.Context, dbPath string, args []string) error 
 		return nil
 	}
 
+	var multilineBlocks []store.CredentialRow
 	tw := tabwriter.NewWriter(a.Out, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "CRED_ID\tSCOPE\tUSERNAME\tTYPE\tSECRET_VALUE\tAUTH_TARGETS\tFAILED_ON\tLEAKED_FROM")
 	for _, c := range creds {
+		displayVal := c.SecretValue
+		// Αν ζητήθηκε --reveal και το secret είναι multi-line (π.χ. SSH private key),
+		// τυπώνεται καθαρά κάτω από τον πίνακα ώστε να μη χαλάσει τη στοίχιση του tabwriter.
+		if showRaw && strings.Contains(displayVal, "\n") {
+			multilineBlocks = append(multilineBlocks, c)
+			displayVal = fmt.Sprintf("<multiline %dB — shown below>", len(displayVal))
+		}
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
-			c.CredID, c.Scope, c.Username, dashIfEmpty(c.SecretType), dashIfEmpty(c.SecretValue),
+			c.CredID, c.Scope, c.Username, dashIfEmpty(c.SecretType), dashIfEmpty(displayVal),
 			dashIfEmpty(c.AuthenticatedTargets), dashIfEmpty(c.FailedTargets), dashIfEmpty(c.LeakedFrom))
 	}
-	return tw.Flush()
+	if err := tw.Flush(); err != nil {
+		return err
+	}
+
+	for _, mb := range multilineBlocks {
+		fmt.Fprintf(a.Out, "\n--- [%s] %s\\%s (%s) ---\n%s\n",
+			mb.CredID, mb.Scope, mb.Username, dashIfEmpty(mb.SecretType), mb.SecretValue)
+	}
+	return nil
 }
 
 func (a *App) cmdGaps(ctx context.Context, dbPath string, args []string) error {
@@ -842,8 +881,9 @@ func reorderFlagsFirst(args []string) []string {
 func isBooleanFlag(f string) bool {
 	switch f {
 	case "--json", "-json", "--verified", "-verified", "--expose-secrets", "-expose-secrets",
-		"--agy", "-agy", "--include-raw-secrets", "-include-raw-secrets", "--verified-only", "-verified-only",
-		"--open", "-open", "--ui", "-ui":
+		"--reveal", "-reveal", "--agy", "-agy", "--include-raw-secrets", "-include-raw-secrets",
+		"--verified-only", "-verified-only", "--open", "-open", "--ui", "-ui",
+		"--wrap", "-wrap", "--wrap-tools", "-wrap-tools":
 		return true
 	default:
 		return false
@@ -949,7 +989,8 @@ Workspace, Shell Integration & Updates:
   target <mk|set|list|dirs>      Path-aware workspace management & recursive lookup in ~/Targets
   update [--check] [--release]   Upgrade Rakos automatically to the latest GitHub release or main
 
-Tier 1 — Passive Ingestion, AI Server & Optional Graph UI:
+Tier 1 — Command Capture, Passive Ingestion, AI Server & Graph UI:
+  run [--] <cmd> [args...]       Run any tool with auto-injected output flags (-oX/--log/-of json) & ingest on exit
   ingest <file_or_dir>           Ingest structured outputs (nmap, ffuf, nuclei, netexec, certipy, potfile)
   import-nxc <db> [--subnet C]   Safely import (read-only) from a NetExec SQLite DB with scope filtering
   watch [dir] [--ui]             Passively watch directory (optionally pass --ui for local Graph UI)
@@ -970,7 +1011,8 @@ Tier 3 — Raw Artifacts & Finding Promotion:
 Queries, Triage & Reporting:
   status / hosts / pivots        View graph summary, host inventory, and active pivot routes
   findings [--status S]          List findings with category (VULN, PRIVESC, AD_ABUSE, MISCONFIG)
-  creds / gaps / trace <target>  List identities/secrets, pivot opportunities, and cycle-safe subgraph
+  creds [--reveal] / gaps        List identities & redacted secrets (--reveal for cleartext) and pivot gaps
+  trace <target> [--hops 2]      Cycle-safe, token-budgeted subgraph around a target node
   verify / fp / oos <id>         Lock finding status at Tier 3 of the State Precedence Lattice
   note / host <set-access|merge> Record manual observations and manage dual-homed hosts
   export [-o report.md]          Export Markdown report with SHA-256 provenance (--verified-only)`

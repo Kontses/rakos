@@ -658,30 +658,57 @@ func (a *App) cmdTargetDirs(args []string) error {
 	return nil
 }
 
-// cmdShell prints the shell integration script (used via `eval "$(rakos shell zsh)"`).
+// cmdShell εκτυπώνει το shell integration script (π.χ. `eval "$(rakos shell zsh [--wrap])"`).
 func (a *App) cmdShell(args []string) error {
 	shellName := "zsh"
-	if len(args) > 0 && strings.TrimSpace(args[0]) != "" {
-		shellName = strings.ToLower(strings.TrimSpace(args[0]))
+	wrapTools := false
+	for _, arg := range args {
+		t := strings.ToLower(strings.TrimSpace(arg))
+		switch t {
+		case "":
+			continue
+		case "--wrap", "-wrap", "--wrap-tools", "-wrap-tools":
+			wrapTools = true
+		default:
+			shellName = t
+		}
 	}
 
 	switch shellName {
 	case "zsh":
-		_, err := fmt.Fprint(a.Out, zshShellHook)
+		out := zshShellHook
+		if wrapTools {
+			out += posixToolWrappers
+		} else {
+			out += zshMissingFlagsHintHook
+		}
+		_, err := fmt.Fprint(a.Out, out)
 		return err
 	case "bash", "sh":
-		_, err := fmt.Fprint(a.Out, bashShellHook)
+		out := bashShellHook
+		if wrapTools {
+			out += posixToolWrappers
+		}
+		_, err := fmt.Fprint(a.Out, out)
 		return err
 	case "powershell", "pwsh", "ps1":
-		_, err := fmt.Fprint(a.Out, powershellHook)
+		out := powershellHook
+		if wrapTools {
+			out += powershellToolWrappers
+		}
+		_, err := fmt.Fprint(a.Out, out)
 		return err
 	default:
 		return fmt.Errorf("unsupported shell %q (supported: zsh, bash, powershell)", shellName)
 	}
 }
 
-const posixTargetFunctions = `# Rakos Shell Integration — Path-Aware Workspace Functions (mktarget, settarget, lstargets, cltarget)
-unalias mktarget settarget lstargets cltarget 2>/dev/null || true
+const posixTargetFunctions = `# Rakos Shell Integration — Path-Aware Workspace Functions (mktarget, settarget, lstargets, cltarget, rk)
+unalias mktarget settarget lstargets cltarget rk 2>/dev/null || true
+
+rk() {
+    command rakos run -- "$@"
+}
 
 mktarget() {
     if [ $# -eq 0 ]; then
@@ -767,7 +794,11 @@ complete -F _rakos_settarget_completions settarget 2>/dev/null || true
 complete -F _rakos_mktarget_completions mktarget 2>/dev/null || true
 `
 
-const powershellHook = `# Rakos PowerShell Integration (mktarget, settarget, lstargets, cltarget)
+const powershellHook = `# Rakos PowerShell Integration (mktarget, settarget, lstargets, cltarget, rk)
+function global:rk {
+    & rakos run -- @args
+}
+
 function global:mktarget {
     if ($args.Count -eq 0) {
         Write-Error "Usage: mktarget <IP | Name | Category/Target>"
@@ -807,4 +838,70 @@ function global:cltarget {
     Remove-Item Env:\RAKOS_DB -ErrorAction SilentlyContinue
     Write-Host "[*] Cleared active target (` + "`$env:TARGET & `$env:RAKOS_DB" + `)."
 }
+`
+
+const posixToolWrappers = `
+# Opt-in Auto-Capture Wrappers (--wrap): route recon tools through 'rakos run' when a workspace is active
+_rakos_has_active_workspace() {
+    [ -n "${RAKOS_DB:-}" ] || [ -f "./engagement.db" ] || [ -f "../engagement.db" ]
+}
+
+nmap() {
+    if _rakos_has_active_workspace; then command rakos run -- nmap "$@"; else command nmap "$@"; fi
+}
+ffuf() {
+    if _rakos_has_active_workspace; then command rakos run -- ffuf "$@"; else command ffuf "$@"; fi
+}
+nuclei() {
+    if _rakos_has_active_workspace; then command rakos run -- nuclei "$@"; else command nuclei "$@"; fi
+}
+nxc() {
+    if _rakos_has_active_workspace; then command rakos run -- nxc "$@"; else command nxc "$@"; fi
+}
+netexec() {
+    if _rakos_has_active_workspace; then command rakos run -- netexec "$@"; else command netexec "$@"; fi
+}
+`
+
+const zshMissingFlagsHintHook = `
+# Non-intrusive Zsh preexec hint when running recon tools without output flags inside an active target
+_rakos_preexec_hint() {
+    [ -n "${RAKOS_NO_HINTS:-}" ] && return 0
+    [ -z "${RAKOS_DB:-}" ] && [ ! -f "./engagement.db" ] && return 0
+    local cmd="$1"
+    case "$cmd" in
+        rk\ *|rakos\ *) return 0 ;;
+        *nmap\ *)
+            case "$cmd" in *-oX*|*-oA*|*-h*|*--help*) ;; *)
+                echo "[rakos hint] Missing -oX/-oA on nmap — prefix with 'rk' (or use 'rakos shell zsh --wrap') to auto-capture." >&2 ;;
+            esac ;;
+        *nxc\ *|*netexec\ *)
+            case "$cmd" in *--log*|*-h*|*--help*) ;; *)
+                echo "[rakos hint] Missing --log on nxc — prefix with 'rk' (or use 'rakos shell zsh --wrap') to auto-capture." >&2 ;;
+            esac ;;
+        *ffuf\ *)
+            case "$cmd" in *-of\ json*|*-o\ *|*-h*|*--help*) ;; *)
+                echo "[rakos hint] Missing -of json -o on ffuf — prefix with 'rk' (or use 'rakos shell zsh --wrap') to auto-capture." >&2 ;;
+            esac ;;
+        *nuclei\ *)
+            case "$cmd" in *-jsonl*|*-o\ *|*-h*|*--help*) ;; *)
+                echo "[rakos hint] Missing -jsonl -o on nuclei — prefix with 'rk' (or use 'rakos shell zsh --wrap') to auto-capture." >&2 ;;
+            esac ;;
+    esac
+}
+if command -v add-zsh-hook >/dev/null 2>&1; then
+    autoload -Uz add-zsh-hook
+    add-zsh-hook preexec _rakos_preexec_hint
+fi
+`
+
+const powershellToolWrappers = `
+# Opt-in Auto-Capture Wrappers (--wrap) for PowerShell
+function global:_RakosHasActiveWorkspace {
+    return (-not [string]::IsNullOrEmpty($env:RAKOS_DB)) -or (Test-Path ".\engagement.db") -or (Test-Path "..\engagement.db")
+}
+function global:nmap   { if (_RakosHasActiveWorkspace) { & rakos run -- nmap @args }   else { & (Get-Command nmap -CommandType Application).Source @args } }
+function global:ffuf   { if (_RakosHasActiveWorkspace) { & rakos run -- ffuf @args }   else { & (Get-Command ffuf -CommandType Application).Source @args } }
+function global:nuclei { if (_RakosHasActiveWorkspace) { & rakos run -- nuclei @args } else { & (Get-Command nuclei -CommandType Application).Source @args } }
+function global:nxc    { if (_RakosHasActiveWorkspace) { & rakos run -- nxc @args }    else { & (Get-Command nxc -CommandType Application).Source @args } }
 `

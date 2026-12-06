@@ -21,8 +21,17 @@ Rakos passively ingests structured security tool outputs into a portable SQLite 
 Run 'rakos --help' or 'rakos help <command>' for detailed subcommand usage.
 `
 
-func hasHelpFlag(args []string) bool {
+// hasHelpFlagForSub ελέγχει αν ζητήθηκε -h / --help για το ίδιο το subcommand,
+// αγνοώντας οτιδήποτε βρίσκεται μετά από "--" ή μετά το όνομα της εντολής στο `rakos run`.
+func hasHelpFlagForSub(sub string, args []string) bool {
+	isRun := sub == "run" || sub == "exec-capture"
 	for _, a := range args {
+		if a == "--" {
+			return false
+		}
+		if isRun && !strings.HasPrefix(a, "-") {
+			return false
+		}
 		if a == "-h" || a == "--help" || a == "-help" {
 			return true
 		}
@@ -56,15 +65,33 @@ Example:
 		return true
 
 	case "shell":
-		a.printHelpBlock(`Usage: rakos shell [zsh|bash|powershell]
+		a.printHelpBlock(`Usage: rakos shell [zsh|bash|powershell] [--wrap]
 
-Prints the built-in shell integration script (mktarget, settarget, lstargets, cltarget + Tab Completion).
-Running ./scripts/install.sh adds this automatically to ~/.zshrc and ~/.bashrc.
+Prints the built-in shell integration script (mktarget, settarget, lstargets, cltarget, rk + Tab Completion).
+Pass --wrap to also wrap nmap, ffuf, nuclei, and nxc/netexec so they auto-capture via 'rakos run' whenever an active target ($RAKOS_DB) is set.
 
 Manual activation:
   Zsh / Kali : eval "$(rakos shell zsh)"
+  Auto-wrap  : eval "$(rakos shell zsh --wrap)"
   Bash       : eval "$(rakos shell bash)"
   PowerShell : Invoke-Expression (& rakos shell powershell)`)
+		return true
+
+	case "run", "exec-capture":
+		a.printHelpBlock(`Usage: rakos run [--dry-run] [--no-inject] [--out-dir <dir>] [--] <command> [args...]
+
+Executes a command while streaming live stdout/stderr, auto-injecting structured output flags when omitted (nmap -oX, ffuf -of json -o, nuclei -jsonl -o, nxc --log, certipy find -json), recording a JSONL command journal (recon/commands.jsonl), and synchronously ingesting output on exit.
+Recognizes tools even behind wrappers such as sudo, proxychains / proxychains4, env, or time.
+
+Options:
+  --dry-run         Print the final command with injected flags without executing it
+  --no-inject       Do not inject tool-specific output flags (still tees transcript & ingests on exit)
+  --out-dir <dir>   Override output directory (defaults to <workspace>/recon)
+
+Examples:
+  rakos run -- nmap -sC -sV 10.10.10.5
+  rakos run -- proxychains4 -q nxc smb 172.16.10.0/24 -u bob -p 'Pass!' --shares
+  rk ffuf -u http://10.10.10.5/FUZZ -w common.txt`)
 		return true
 
 	case "target", "targets":
@@ -165,7 +192,18 @@ Promotes a linked ARTIFACT into a VERIFIED finding while preserving full SHA-256
 Generates a Markdown technical report with an Executive Summary, Host/Pivot Inventory, findings grouped by severity, and a full SHA-256 Evidence Manifest.`)
 		return true
 
-	case "status", "hosts", "pivots", "findings", "creds", "gaps", "trace", "verify", "fp", "oos", "note", "host":
+	case "creds":
+		a.printHelpBlock(`Usage: rakos creds [--reveal] [--json]
+
+Lists discovered identities and secrets from engagement.db.
+Secret values (passwords, hashes, SSH private keys) are redacted by default with length and SHA-256 fingerprint for OpSec safety.
+
+Options:
+  --reveal           Display full cleartext secrets (alias: --expose-secrets)
+  --json             Output credentials in JSON format`)
+		return true
+
+	case "status", "hosts", "pivots", "findings", "gaps", "trace", "verify", "fp", "oos", "note", "host":
 		a.printUsage()
 		return true
 	}
