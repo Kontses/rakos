@@ -16,7 +16,7 @@ import (
 const (
 	defaultProtocolVersion = "2024-11-05"
 	serverName             = "rakos"
-	serverVersion          = "0.6.0"
+	serverVersion          = "1.0.0"
 )
 
 type framingMode int

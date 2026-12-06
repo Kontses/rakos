@@ -7,7 +7,7 @@ import (
 
 // ManPageRoff is the embedded Linux manual page (man 1 rakos) so `rakos man`
 // works even when only the standalone static binary is installed.
-const ManPageRoff = `.TH RAKOS 1 "December 2026" "Rakos v0.8.0" "User Commands"
+const ManPageRoff = `.TH RAKOS 1 "December 2026" "Rakos v1.0.0" "User Commands"
 .SH NAME
 rakos \- local-first graph state and context engine for penetration testing
 .SH SYNOPSIS

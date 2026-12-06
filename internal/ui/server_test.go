@@ -196,3 +196,156 @@ func TestGraphUILensesBlastRadiusAndEvidenceSave(t *testing.T) {
 		t.Fatalf("PNG was not created inside safe evidence/ directory: %v", err)
 	}
 }
+
+func TestMultiHopTopologyLayersLiveRevisionAndTriageAPI(t *testing.T) {
+	ctx := context.Background()
+	wsDir := t.TempDir()
+	dbPath := filepath.Join(wsDir, "engagement.db")
+
+	st, err := store.Open(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eng := engine.New(st)
+
+	// Δημιουργία αλυσίδας 2 pivots: Host1 (10.10.10.5 / 172.16.10.5) -> Subnet1 -> Host2 (172.16.10.20 / 10.200.50.20) -> Subnet2 -> DC (10.200.50.10)
+	_, err = eng.ApplyMutations(ctx, []model.GraphMutation{{
+		Nodes: []model.NodeInput{
+			{
+				Type:         model.NodeHost,
+				CanonicalKey: "host:10.10.10.5",
+				Label:        "10.10.10.5",
+				Properties:   map[string]any{"ip": "10.10.10.5", "access_level": "USER_SHELL"},
+				Aliases:      []model.AliasInput{{Type: model.AliasIP, Value: "10.10.10.5"}, {Type: model.AliasIP, Value: "172.16.10.5"}},
+			},
+			{
+				Type:         model.NodeHost,
+				CanonicalKey: "host:172.16.10.20",
+				Label:        "172.16.10.20",
+				Properties:   map[string]any{"ip": "172.16.10.20", "access_level": "NONE"},
+				Aliases:      []model.AliasInput{{Type: model.AliasIP, Value: "172.16.10.20"}, {Type: model.AliasIP, Value: "10.200.50.20"}},
+			},
+			{
+				Type:         model.NodeHost,
+				CanonicalKey: "host:10.200.50.10",
+				Label:        "10.200.50.10",
+				Properties:   map[string]any{"ip": "10.200.50.10", "access_level": "NONE"},
+				Aliases:      []model.AliasInput{{Type: model.AliasIP, Value: "10.200.50.10"}},
+			},
+			{
+				Type:         model.NodeFinding,
+				CanonicalKey: "find:host:10.200.50.10:zerologon",
+				Label:        "ZeroLogon Elevation",
+				Properties:   map[string]any{"category": "AD_ABUSE", "severity": "critical"},
+			},
+		},
+		Edges: []model.EdgeInput{{
+			SourceKey:  "host:10.200.50.10",
+			TargetKey:  "find:host:10.200.50.10:zerologon",
+			Relation:   model.RelHasFinding,
+			Status:     model.StatusDiscovered,
+			Confidence: 90,
+		}},
+	}}, model.SourceMeta{ToolName: "test", IsManual: false})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := eng.AddPivotRoute(ctx, engine.PivotSpec{
+		SubnetCIDR: "172.16.10.0/24",
+		ViaHostRef: "10.10.10.5",
+		Tool:       "ligolo-ng",
+		Interface:  "ligolo0",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := eng.AddPivotRoute(ctx, engine.PivotSpec{
+		SubnetCIDR: "10.200.50.0/24",
+		ViaHostRef: "172.16.10.20",
+		Tool:       "chisel",
+		ProxyURL:   "socks5://127.0.0.1:1080",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	dcNode, _ := st.GetNodeByCanonicalKey(ctx, "host:10.200.50.10")
+	findNode, _ := st.GetNodeByCanonicalKey(ctx, "find:host:10.200.50.10:zerologon")
+	_ = st.Close()
+
+	uiSrv := ui.NewServer(ui.Config{DBPath: dbPath})
+	handler, err := uiSrv.Handler()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(handler)
+	defer ts.Close()
+
+	// 1. Έλεγχος Multi-Hop Topology Layering: Host1 (1) < Subnet1 (2) < Host2 (3) < Subnet2 (4) < DC (5)
+	topoResp, err := http.Get(ts.URL + "/api/graph/topology")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var topo ui.LensGraph
+	_ = json.NewDecoder(topoResp.Body).Decode(&topo)
+	topoResp.Body.Close()
+
+	layerByLabel := make(map[string]int)
+	for _, n := range topo.Nodes {
+		layerByLabel[n.Label] = n.Layer
+	}
+	if !(layerByLabel["10.10.10.5"] < layerByLabel["172.16.10.0/24"] &&
+		layerByLabel["172.16.10.0/24"] < layerByLabel["172.16.10.20"] &&
+		layerByLabel["172.16.10.20"] < layerByLabel["10.200.50.0/24"] &&
+		layerByLabel["10.200.50.0/24"] < layerByLabel["10.200.50.10"]) {
+		t.Fatalf("expected strictly increasing multi-hop layers across 2 pivots, got: %+v", layerByLabel)
+	}
+
+	// 2. Έλεγχος Route Plan στο Node Inspector του DC
+	detResp, err := http.Get(ts.URL + "/api/node?id=" + dcNode.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var det ui.NodeDetail
+	_ = json.NewDecoder(detResp.Body).Decode(&det)
+	detResp.Body.Close()
+	if det.Route == nil || len(det.Route.Hops) != 2 || !strings.Contains(det.Route.RecommendedNmap, "proxychains4") {
+		t.Fatalf("expected 2-hop RoutePlan in DC NodeDetail, got: %+v", det.Route)
+	}
+
+	// 3. Έλεγχος 1-Click Triage (/api/triage) & Live Revision token (/api/meta)
+	meta1Resp, _ := http.Get(ts.URL + "/api/meta")
+	var meta1 map[string]any
+	_ = json.NewDecoder(meta1Resp.Body).Decode(&meta1)
+	meta1Resp.Body.Close()
+	rev1, _ := meta1["graph_revision"].(string)
+
+	triageBody, _ := json.Marshal(map[string]string{
+		"action":    "set_status",
+		"target_id": findNode.ID,
+		"value":     "VERIFIED",
+	})
+	tResp, err := http.Post(ts.URL+"/api/triage", "application/json", bytes.NewReader(triageBody))
+	if err != nil || tResp.StatusCode != http.StatusOK {
+		t.Fatalf("/api/triage set_status failed: %v", err)
+	}
+	tResp.Body.Close()
+
+	accBody, _ := json.Marshal(map[string]string{
+		"action":    "set_access",
+		"target_id": dcNode.ID,
+		"value":     "SYSTEM_ROOT",
+	})
+	aResp, err := http.Post(ts.URL+"/api/triage", "application/json", bytes.NewReader(accBody))
+	if err != nil || aResp.StatusCode != http.StatusOK {
+		t.Fatalf("/api/triage set_access failed: %v", err)
+	}
+	aResp.Body.Close()
+
+	meta2Resp, _ := http.Get(ts.URL + "/api/meta")
+	var meta2 map[string]any
+	_ = json.NewDecoder(meta2Resp.Body).Decode(&meta2)
+	meta2Resp.Body.Close()
+	rev2, _ := meta2["graph_revision"].(string)
+	if rev1 == "" || rev2 == "" || rev1 == rev2 {
+		t.Fatalf("expected graph_revision to update after triage: before=%q after=%q", rev1, rev2)
+	}
+}

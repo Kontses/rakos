@@ -150,6 +150,17 @@ body {
   }
 }
 
+@keyframes livePulse {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.82);
+  }
+}
+
 /* Topbar */
 .topbar {
   height: 58px;
@@ -354,6 +365,31 @@ body {
 
 .icon-btn:active {
   transform: translateY(0) scale(0.97);
+}
+
+.live-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--text-subtle);
+  display: inline-block;
+}
+
+.live-btn.active {
+  border-color: rgba(16, 185, 129, 0.55);
+  color: #10b981;
+}
+
+.live-btn.active .live-dot {
+  background: #10b981;
+  box-shadow: 0 0 8px rgba(16, 185, 129, 0.65);
+  animation: livePulse 2s ease-in-out infinite;
 }
 
 .primary-btn {
@@ -580,10 +616,38 @@ body {
   padding: 10px 14px;
   border-radius: 10px;
   box-shadow: var(--shadow);
-  pointer-events: none;
-  max-width: 480px;
+  pointer-events: auto;
+  max-width: 510px;
+  z-index: 15;
   animation: fadeSlideUp 0.32s var(--ease-spring) both;
   transition: background-color 0.25s ease, border-color 0.25s ease;
+}
+
+.hud-select-wrap {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.hud-select {
+  flex: 1;
+  background: var(--bg-elevated);
+  color: var(--text-main);
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  padding: 4px 8px;
+  font-size: 12px;
+  outline: none;
+  cursor: pointer;
+}
+
+.hud-select:focus {
+  border-color: var(--accent);
 }
 
 .hud-title {
@@ -783,6 +847,89 @@ body {
   color: #f59e0b;
   padding: 1px 6px;
   border-radius: 4px;
+}
+
+/* Actionable Triage Pills & Route Copy Cards inside Side-Panel */
+.triage-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 6px;
+}
+
+.triage-pill {
+  background: var(--bg-surface);
+  color: var(--text-muted);
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  padding: 4px 8px;
+  font-size: 10.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform 0.16s var(--ease-spring), border-color 0.16s ease, background-color 0.16s ease, color 0.16s ease;
+}
+
+.triage-pill:hover {
+  transform: translateY(-1px);
+  border-color: var(--accent);
+  color: var(--text-main);
+}
+
+.triage-pill.active-verified {
+  background: rgba(16, 185, 129, 0.16);
+  border-color: #10b981;
+  color: #10b981;
+}
+
+.triage-pill.active-fp {
+  background: rgba(239, 68, 68, 0.14);
+  border-color: #ef4444;
+  color: #ef4444;
+}
+
+.triage-pill.active-oos {
+  background: rgba(148, 163, 184, 0.18);
+  border-color: #94a3b8;
+  color: var(--text-muted);
+}
+
+.cmd-copy-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background: var(--bg-canvas);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 6px 8px;
+  margin-top: 5px;
+}
+
+.cmd-copy-code {
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 11px;
+  color: var(--text-main);
+  overflow-x: auto;
+  white-space: nowrap;
+  flex: 1;
+}
+
+.copy-mini-btn {
+  background: var(--bg-elevated);
+  color: var(--accent);
+  border: 1px solid var(--border-strong);
+  border-radius: 5px;
+  padding: 3px 7px;
+  font-size: 10.5px;
+  font-weight: 700;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.15s var(--ease-spring);
+}
+
+.copy-mini-btn:hover {
+  border-color: var(--accent);
+  transform: translateY(-1px);
 }
 
 /* Smooth Toast Notification */

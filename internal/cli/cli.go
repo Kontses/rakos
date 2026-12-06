@@ -28,7 +28,7 @@ import (
 )
 
 // Version is the current release version of the Rakos binary (overridable via -ldflags "-X").
-var Version = "0.7.0"
+var Version = "1.0.0"
 
 // App executes Rakos command-line subcommands.
 type App struct {
@@ -1025,7 +1025,7 @@ func minInt(a, b int) int {
 }
 
 func (a *App) printUsage() {
-	raw := `Rakos — Local Graph-Based State & Context Engine (v0.7.0)
+	raw := `Rakos — Local Graph-Based State & Context Engine (v1.0.0)
 
 Usage:
   rakos [--db engagement.db] <command> [options]

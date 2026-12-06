@@ -46,8 +46,8 @@ gpg --armor --export-secret-keys "Rakos Package Signing Key"
    - Going to **Actions &rarr; CI, Debian Packaging & Signed APT Repo &rarr; Run workflow** (manual one-click publish), **or**
    - Pushing a release tag:
      ```bash
-     git tag v0.7.0
-     git push origin v0.7.0
+     git tag v1.0.0
+     git push origin v1.0.0
      ```
 2. Once the workflow creates the `gh-pages` branch, open **`https://github.com/Kontses/rakos/settings/pages`**:
    - Under **Build and deployment &rarr; Source**, select **Deploy from a branch**.
@@ -60,13 +60,13 @@ gpg --armor --export-secret-keys "Rakos Package Signing Key"
 Whenever you want users on Kali/Debian/Ubuntu to receive a new update via `sudo apt update && sudo apt upgrade`:
 
 ```bash
-git tag v0.8.0
-git push origin v0.8.0
+git tag v1.0.1
+git push origin v1.0.1
 ```
 
 GitHub Actions will automatically:
 1. Run `go vet` and all unit tests.
-2. Build `rakos_0.8.0_amd64.deb`, `rakos_0.8.0_arm64.deb`, and standalone Linux/Windows binaries.
+2. Build `rakos_1.0.1_amd64.deb`, `rakos_1.0.1_arm64.deb`, and standalone Linux/Windows binaries.
 3. Publish a GitHub Release with `SHA256SUMS.txt`.
 4. Sign `InRelease` / `Release.gpg` and update `https://kontses.github.io/rakos`.
 
@@ -78,6 +78,6 @@ On any Kali, Debian, or Ubuntu machine with `dpkg-deb` installed:
 
 ```bash
 chmod +x scripts/build-deb.sh
-./scripts/build-deb.sh 0.7.0 amd64
-sudo dpkg -i dist/rakos_0.7.0_amd64.deb
+./scripts/build-deb.sh 1.0.0 amd64
+sudo dpkg -i dist/rakos_1.0.0_amd64.deb
 ```

@@ -33,6 +33,9 @@
     </nav>
 
     <div class="top-actions">
+      <button id="btnLiveSync" class="icon-btn live-btn active" title="Automatically sync live graph changes from engagement.db">
+        <span class="live-dot"></span> Live
+      </button>
       <button id="btnAutoLayout" class="icon-btn" title="Reset automatic node layout">Auto-Layout</button>
       <button id="btnFit" class="icon-btn" title="Fit graph to viewport">Fit</button>
       <button id="btnSaveEvidence" class="primary-btn" title="Save high-resolution PNG to evidence/ folder">
@@ -92,6 +95,10 @@
       <div class="graph-hud">
         <div id="lensTitle" class="hud-title"></div>
         <div id="lensDesc" class="hud-desc"></div>
+        <div id="blastPrincipalWrap" class="hud-select-wrap hidden">
+          <label for="blastPrincipalSelect">Principal:</label>
+          <select id="blastPrincipalSelect" class="hud-select"></select>
+        </div>
       </div>
 
       <div class="graph-legend">

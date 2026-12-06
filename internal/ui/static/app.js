@@ -9,7 +9,10 @@
 
   const state = {
     currentLens: "",
+    currentParams: {},
     currentGraph: null,
+    lastRevision: "",
+    liveSyncEnabled: true,
     selectedNodeId: null,
     hoveredNodeId: null,
     posById: new Map(),
@@ -52,6 +55,9 @@
   const metaTargetBadge = document.getElementById("metaTargetBadge");
   const lensTitle = document.getElementById("lensTitle");
   const lensDesc = document.getElementById("lensDesc");
+  const blastPrincipalWrap = document.getElementById("blastPrincipalWrap");
+  const blastPrincipalSelect = document.getElementById("blastPrincipalSelect");
+  const btnLiveSync = document.getElementById("btnLiveSync");
   const emptyGraphNotice = document.getElementById("emptyGraphNotice");
   const graphSvg = document.getElementById("graphSvg");
   const viewportGroup = document.getElementById("viewportGroup");
@@ -172,10 +178,93 @@
         metaTargetBadge.textContent = `🎯 ${data.target_env}`;
         metaTargetBadge.classList.remove("hidden");
       }
+      if (data.graph_revision) {
+        state.lastRevision = data.graph_revision;
+      }
       landingMetaText.textContent = txt;
     } catch (_) {
       landingMetaText.textContent = "Connecting to local Rakos database...";
     }
+  }
+
+  // Ελαφρύ Live Sync (κάθε 2.5s): ανιχνεύει αλλαγές στη SQLite από το terminal χωρίς να χαλάει pan/zoom/custom positions
+  async function pollLiveChanges() {
+    if (!state.liveSyncEnabled || !state.currentLens || workspaceView.classList.contains("hidden")) {
+      return;
+    }
+    if (state.draggingNodeId || state.isPanningCanvas) {
+      return;
+    }
+    try {
+      const res = await fetch("/api/meta");
+      if (!res.ok) return;
+      const meta = await res.json();
+      if (meta.graph_revision && state.lastRevision && meta.graph_revision !== state.lastRevision) {
+        state.lastRevision = meta.graph_revision;
+        await refreshCurrentLensInPlace(true);
+      } else if (meta.graph_revision && !state.lastRevision) {
+        state.lastRevision = meta.graph_revision;
+      }
+    } catch (_) {}
+  }
+
+  function buildLensURL(lensName, params = {}) {
+    if (lensName === "blast-radius") {
+      return `/api/graph/blast-radius?id=${encodeURIComponent(params.id || "")}`;
+    }
+    if (lensName === "attack-path") {
+      return `/api/graph/attack-path?target=${encodeURIComponent(params.target || "")}`;
+    }
+    if (lensName === "host-focus") {
+      return `/api/graph/host?id=${encodeURIComponent(params.id || "")}`;
+    }
+    return "/api/graph/topology";
+  }
+
+  async function refreshCurrentLensInPlace(notifyToast = false) {
+    if (!state.currentLens) return;
+    const prevNodeIds = new Set(Array.from(state.posById.keys()));
+    try {
+      const res = await fetch(buildLensURL(state.currentLens, state.currentParams));
+      if (!res.ok) return;
+      const data = await res.json();
+      state.currentGraph = data;
+      lensTitle.textContent = data.title || "";
+      lensDesc.textContent = data.description || "";
+      renderGraph(data, false, true, false, prevNodeIds);
+      if (state.currentLens === "blast-radius") {
+        populateBlastPrincipals(data.focus_node_id);
+      }
+      if (state.selectedNodeId) {
+        openInspector(state.selectedNodeId);
+      }
+      if (notifyToast) {
+        showToast("Live sync: graph updated");
+      }
+    } catch (_) {}
+  }
+
+  async function populateBlastPrincipals(activeId) {
+    if (!blastPrincipalSelect) return;
+    try {
+      const res = await fetch("/api/principals");
+      if (!res.ok) return;
+      const data = await res.json();
+      const list = data.principals || [];
+      if (list.length === 0) {
+        blastPrincipalWrap.classList.add("hidden");
+        return;
+      }
+      blastPrincipalSelect.innerHTML = "";
+      list.forEach((p) => {
+        const opt = document.createElement("option");
+        opt.value = p.id;
+        opt.textContent = `[${p.type}] ${p.label}` + (p.subtitle ? ` — ${p.subtitle}` : "");
+        if (p.id === activeId) opt.selected = true;
+        blastPrincipalSelect.appendChild(opt);
+      });
+      blastPrincipalWrap.classList.remove("hidden");
+    } catch (_) {}
   }
 
   // ============================================================================
@@ -247,14 +336,7 @@
   // Lens Loading
   // ============================================================================
   async function loadLens(lensName, params = {}, inspectAfterId = null) {
-    let url = "/api/graph/topology";
-    if (lensName === "blast-radius") {
-      url = `/api/graph/blast-radius?id=${encodeURIComponent(params.id || "")}`;
-    } else if (lensName === "attack-path") {
-      url = `/api/graph/attack-path?target=${encodeURIComponent(params.target || "")}`;
-    } else if (lensName === "host-focus") {
-      url = `/api/graph/host?id=${encodeURIComponent(params.id || "")}`;
-    }
+    const url = buildLensURL(lensName, params);
 
     try {
       const res = await fetch(url);
@@ -266,6 +348,10 @@
 
       const wasLanding = !landingView.classList.contains("hidden");
       state.currentLens = data.lens || lensName;
+      state.currentParams = Object.assign({}, params);
+      if (state.currentLens === "blast-radius" && data.focus_node_id && !state.currentParams.id) {
+        state.currentParams.id = data.focus_node_id;
+      }
       state.currentGraph = data;
       state.customPositions.clear();
       state.hoveredNodeId = null;
@@ -280,6 +366,14 @@
 
       lensTitle.textContent = data.title || "";
       lensDesc.textContent = data.description || "";
+
+      if (state.currentLens === "blast-radius") {
+        populateBlastPrincipals(data.focus_node_id);
+      } else if (blastPrincipalWrap) {
+        blastPrincipalWrap.classList.add("hidden");
+      }
+
+      loadMeta();
 
       const autoInspect = inspectAfterId || data.focus_node_id;
       if (autoInspect) {
@@ -334,7 +428,7 @@
     return defaults;
   }
 
-  function renderGraph(graph, autoFit, animateEntrance = true, animateCamera = true) {
+  function renderGraph(graph, autoFit, animateEntrance = true, animateCamera = true, existingNodeIds = null) {
     if (state.layoutAnimFrame) {
       cancelAnimationFrame(state.layoutAnimFrame);
       state.layoutAnimFrame = null;
@@ -392,7 +486,8 @@
       const isSelected = state.selectedNodeId === node.id;
 
       const classes = ["graph-node"];
-      if (animateEntrance && !prefersReducedMotion()) {
+      const shouldPopIn = animateEntrance && !prefersReducedMotion() && (!existingNodeIds || !existingNodeIds.has(node.id));
+      if (shouldPopIn) {
         classes.push("node-enter");
       }
       if (isSelected) {
@@ -975,6 +1070,53 @@
 
       let html = "";
 
+      // 1-Click Host Access Level & Multi-Hop Route Commands
+      if (d.type === "HOST") {
+        const curAcc = String((d.properties && d.properties.access_level) || "NONE").toUpperCase();
+        html += `<div class="insp-section"><h4>Host Access Level (1-Click Triage)</h4><div class="triage-bar">`;
+        ["NONE", "USER_SHELL", "LOCAL_ADMIN", "SYSTEM_ROOT"].forEach((lvl) => {
+          const activeCls = curAcc === lvl ? (lvl === "NONE" ? "active-oos" : "active-verified") : "";
+          html += `<button class="triage-pill ${activeCls}" data-triage-action="set_access" data-target-id="${escapeHTML(d.id)}" data-value="${lvl}">${lvl}</button>`;
+        });
+        html += `</div></div>`;
+
+        if (d.route) {
+          html += `<div class="insp-section"><h4>Pivot Route &amp; Ready Commands</h4>`;
+          html += `<div class="mini-card"><div class="mini-sub">${escapeHTML(d.route.chain_summary || "")}</div>`;
+          if (d.route.proxychains_entries && d.route.proxychains_entries.length > 0) {
+            const pcBlock = d.route.proxychains_entries.join("\\n");
+            html += `
+              <div class="cmd-copy-row">
+                <span class="cmd-copy-code">${escapeHTML(d.route.proxychains_entries.join(" -> "))}</span>
+                <button class="copy-mini-btn" data-copy-text="${escapeHTML(pcBlock)}">Copy ProxyList</button>
+              </div>`;
+          }
+          if (d.route.recommended_nmap) {
+            html += `
+              <div class="cmd-copy-row">
+                <span class="cmd-copy-code">${escapeHTML(d.route.recommended_nmap)}</span>
+                <button class="copy-mini-btn" data-copy-text="${escapeHTML(d.route.recommended_nmap)}">Copy</button>
+              </div>`;
+          }
+          if (d.route.recommended_nxc) {
+            html += `
+              <div class="cmd-copy-row">
+                <span class="cmd-copy-code">${escapeHTML(d.route.recommended_nxc)}</span>
+                <button class="copy-mini-btn" data-copy-text="${escapeHTML(d.route.recommended_nxc)}">Copy</button>
+              </div>`;
+          }
+          html += `</div></div>`;
+        }
+      }
+
+      // 1-Click Finding Status Lattice Triage (όταν επιλέγεται απευθείας FINDING κόμβος)
+      if (d.type === "FINDING") {
+        const curSt = String(d.finding_status || "DISCOVERED").toUpperCase();
+        html += `<div class="insp-section"><h4>Analyst Triage (State Lattice)</h4><div class="triage-bar">`;
+        html += renderFindingTriageButtons(d.id, curSt);
+        html += `</div></div>`;
+      }
+
       const propKeys = Object.keys(d.properties || {});
       if (propKeys.length > 0) {
         html += `<div class="insp-section"><h4>Node Properties</h4><table class="kv-table">`;
@@ -1020,12 +1162,14 @@
       if (d.findings && d.findings.length > 0) {
         html += `<div class="insp-section"><h4>Associated Findings (${d.findings.length})</h4>`;
         d.findings.forEach((f) => {
+          const curSt = String(f.Status || "DISCOVERED").toUpperCase();
           html += `
             <div class="mini-card">
               <div class="mini-card-head">
                 <span>[${escapeHTML(f.Severity.toUpperCase())}] ${escapeHTML(f.Title)}</span>
               </div>
-              <div class="mini-sub">${escapeHTML(f.Category)} • ${escapeHTML(f.Status)} • ${escapeHTML(f.FindingID)}</div>
+              <div class="mini-sub">${escapeHTML(f.Category)} • ${escapeHTML(curSt)} • ${escapeHTML(f.FindingID)}</div>
+              <div class="triage-bar">${renderFindingTriageButtons(f.FindingID, curSt)}</div>
             </div>`;
         });
         html += `</div>`;
@@ -1075,8 +1219,61 @@
       }
 
       inspBody.innerHTML = html;
+      bindInspectorInteractiveButtons(nodeId);
       sidePanel.classList.remove("hidden", "panel-closed");
     } catch (_) {}
+  }
+
+  function renderFindingTriageButtons(findingId, curStatus) {
+    const verCls = curStatus === "VERIFIED" ? "active-verified" : "";
+    const fpCls = curStatus === "FALSE_POSITIVE" ? "active-fp" : "";
+    const oosCls = curStatus === "OUT_OF_SCOPE" ? "active-oos" : "";
+    const fid = escapeHTML(findingId);
+    return `
+      <button class="triage-pill ${verCls}" data-triage-action="set_status" data-target-id="${fid}" data-value="VERIFIED">&#10003; Verify</button>
+      <button class="triage-pill ${fpCls}" data-triage-action="set_status" data-target-id="${fid}" data-value="FALSE_POSITIVE">&#10007; False Positive</button>
+      <button class="triage-pill ${oosCls}" data-triage-action="set_status" data-target-id="${fid}" data-value="OUT_OF_SCOPE">&#8856; Out of Scope</button>
+    `;
+  }
+
+  function bindInspectorInteractiveButtons(inspectedNodeId) {
+    inspBody.querySelectorAll("[data-copy-text]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const raw = btn.getAttribute("data-copy-text").replace(/\\n/g, "\n");
+        try {
+          await navigator.clipboard.writeText(raw);
+          showToast("Command copied to clipboard");
+        } catch (_) {
+          showToast(raw);
+        }
+      });
+    });
+
+    inspBody.querySelectorAll("[data-triage-action]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const action = btn.getAttribute("data-triage-action");
+        const targetId = btn.getAttribute("data-target-id");
+        const value = btn.getAttribute("data-value");
+        try {
+          const resp = await fetch("/api/triage", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ action, target_id: targetId, value, note: "Updated via Rakos Graph UI" }),
+          });
+          const out = await resp.json();
+          if (!resp.ok) {
+            showToast(out.error || "Triage update failed");
+            return;
+          }
+          showToast(`Updated ${targetId} -> ${value}`);
+          await loadMeta();
+          await refreshCurrentLensInPlace(false);
+          openInspector(inspectedNodeId);
+        } catch (_) {
+          showToast("Failed to reach Rakos triage endpoint");
+        }
+      });
+    });
   }
 
   function closeInspector() {
@@ -1216,8 +1413,26 @@
   document.getElementById("btnThemeLanding").addEventListener("click", toggleTheme);
   document.getElementById("btnClosePanel").addEventListener("click", closeInspector);
 
+  if (btnLiveSync) {
+    btnLiveSync.addEventListener("click", () => {
+      state.liveSyncEnabled = !state.liveSyncEnabled;
+      btnLiveSync.classList.toggle("active", state.liveSyncEnabled);
+      showToast(state.liveSyncEnabled ? "Live Auto-Sync enabled" : "Live Auto-Sync paused");
+    });
+  }
+
+  if (blastPrincipalSelect) {
+    blastPrincipalSelect.addEventListener("change", () => {
+      const selId = blastPrincipalSelect.value;
+      if (selId) {
+        loadLens("blast-radius", { id: selId }, selId);
+      }
+    });
+  }
+
   initTheme();
   bindSearchBox(heroSearchInput, heroSearchDropdown);
   bindSearchBox(topSearchInput, topSearchDropdown);
   loadMeta();
+  setInterval(pollLiveChanges, 2500);
 })();

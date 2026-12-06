@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/Kontses/rakos/internal/engine"
 	"github.com/Kontses/rakos/internal/model"
 	"github.com/Kontses/rakos/internal/store"
 )
@@ -52,21 +53,24 @@ type SearchItem struct {
 	Subtitle string `json:"subtitle,omitempty"`
 }
 
-// NodeDetail holds all details displayed in the right Side-Panel (ports, endpoints, findings, evidence).
+// NodeDetail holds all details displayed in the right Side-Panel (ports, endpoints, findings, route, evidence).
 type NodeDetail struct {
-	ID           string              `json:"id"`
-	Type         string              `json:"type"`
-	CanonicalKey string              `json:"canonical_key"`
-	Label        string              `json:"label"`
-	Properties   map[string]any      `json:"properties"`
-	FirstSeen    string              `json:"first_seen"`
-	LastSeen     string              `json:"last_seen"`
-	Services     []ServiceItem       `json:"services,omitempty"`
-	Endpoints    []EndpointItem      `json:"endpoints,omitempty"`
-	Findings     []store.FindingRow  `json:"findings,omitempty"`
-	Artifacts    []ArtifactItem      `json:"artifacts,omitempty"`
-	Relations    []RelationItem      `json:"relations,omitempty"`
-	Evidence     []store.EvidenceRow `json:"evidence,omitempty"`
+	ID            string              `json:"id"`
+	Type          string              `json:"type"`
+	CanonicalKey  string              `json:"canonical_key"`
+	Label         string              `json:"label"`
+	Properties    map[string]any      `json:"properties"`
+	FindingStatus string              `json:"finding_status,omitempty"`
+	FindingEdgeID string              `json:"finding_edge_id,omitempty"`
+	Route         *engine.RoutePlan   `json:"route,omitempty"`
+	FirstSeen     string              `json:"first_seen"`
+	LastSeen      string              `json:"last_seen"`
+	Services      []ServiceItem       `json:"services,omitempty"`
+	Endpoints     []EndpointItem      `json:"endpoints,omitempty"`
+	Findings      []store.FindingRow  `json:"findings,omitempty"`
+	Artifacts     []ArtifactItem      `json:"artifacts,omitempty"`
+	Relations     []RelationItem      `json:"relations,omitempty"`
+	Evidence      []store.EvidenceRow `json:"evidence,omitempty"`
 }
 
 // RelationItem summarizes an incoming or outgoing edge of a node in the Side-Panel.
@@ -207,10 +211,9 @@ func BuildTopologyLens(ctx context.Context, st *store.Store) (LensGraph, error) 
 	}
 
 	nodeMap := make(map[string]GraphNode)
-	gatewayHostIDs := make(map[string]bool)
-	hostsInSubnets := make(map[string]bool)
+	subnetGateway := make(map[string]string) // subnetID -> gatewayHostID
 
-	// 1. Load all HOST nodes.
+	// 1. Φόρτωση όλων των HOST κόμβων.
 	hosts, err := st.ListNodesByType(ctx, model.NodeHost)
 	if err != nil {
 		return graph, err
@@ -228,7 +231,7 @@ func BuildTopologyLens(ctx context.Context, st *store.Store) (LensGraph, error) 
 		}
 	}
 
-	// 2. Load all SUBNET nodes.
+	// 2. Φόρτωση όλων των SUBNET κόμβων.
 	subnets, err := st.ListNodesByType(ctx, model.NodeSubnet)
 	if err != nil {
 		return graph, err
@@ -243,7 +246,7 @@ func BuildTopologyLens(ctx context.Context, st *store.Store) (LensGraph, error) 
 		}
 	}
 
-	// 3. Load VHOST nodes (up to 15 to keep the canvas clean).
+	// 3. Φόρτωση VHOST κόμβων (έως 15 για καθαρό καμβά).
 	vhosts, err := st.ListNodesByType(ctx, model.NodeVHost)
 	if err != nil {
 		return graph, err
@@ -261,36 +264,45 @@ func BuildTopologyLens(ctx context.Context, st *store.Store) (LensGraph, error) 
 		}
 	}
 
-	// 4. Load REACHABLE_VIA, IN_SUBNET, and RESOLVES_TO edges.
 	allEdges, err := st.ListEdges(ctx)
 	if err != nil {
 		return graph, err
 	}
+
+	// Πέρασμα 1: REACHABLE_VIA (Gateway HOST -> SUBNET) ώστε να ξέρουμε ποιος gateway ανοίγει ποιο subnet.
+	dagAdj := make(map[string][]string)
+	inDegree := make(map[string]int)
+	for _, ed := range allEdges {
+		if ed.RelationType != model.RelReachableVia {
+			continue
+		}
+		subNode, okSub := nodeMap[ed.SourceID]
+		gwNode, okGW := nodeMap[ed.TargetID]
+		if okSub && okGW {
+			subnetGateway[subNode.ID] = gwNode.ID
+			lbl := buildPivotEdgeLabel(ed.Properties)
+			graph.Edges = append(graph.Edges, GraphEdge{
+				ID:     ed.ID,
+				Source: gwNode.ID,
+				Target: subNode.ID,
+				Label:  lbl,
+				Kind:   "pivot",
+				Status: string(ed.Status),
+			})
+			dagAdj[gwNode.ID] = append(dagAdj[gwNode.ID], subNode.ID)
+			inDegree[subNode.ID]++
+		}
+	}
+
+	// Πέρασμα 2: IN_SUBNET (SUBNET -> Internal HOST, συμπεριλαμβανομένων downstream dual-homed gateways!) & RESOLVES_TO.
+	vhostTargets := make(map[string]string)
 	for _, ed := range allEdges {
 		switch ed.RelationType {
-		case model.RelReachableVia:
-			// SUBNET --[REACHABLE_VIA]--> Gateway HOST: visually render Gateway HOST -> SUBNET.
-			subNode, okSub := nodeMap[ed.SourceID]
-			gwNode, okGW := nodeMap[ed.TargetID]
-			if okSub && okGW {
-				gatewayHostIDs[gwNode.ID] = true
-				lbl := buildPivotEdgeLabel(ed.Properties)
-				graph.Edges = append(graph.Edges, GraphEdge{
-					ID:     ed.ID,
-					Source: gwNode.ID,
-					Target: subNode.ID,
-					Label:  lbl,
-					Kind:   "pivot",
-					Status: string(ed.Status),
-				})
-			}
-
 		case model.RelInSubnet:
-			// HOST --[IN_SUBNET]--> SUBNET: visually render SUBNET -> Internal HOST.
 			hostNode, okH := nodeMap[ed.SourceID]
 			subNode, okS := nodeMap[ed.TargetID]
-			if okH && okS && !gatewayHostIDs[hostNode.ID] {
-				hostsInSubnets[hostNode.ID] = true
+			// Αποφεύγουμε μόνο τον άμεσο κύκλο όπου ο ίδιος ο gateway του subnet ανήκει και στο ίδιο το subnet που ανοίγει
+			if okH && okS && subnetGateway[subNode.ID] != hostNode.ID {
 				graph.Edges = append(graph.Edges, GraphEdge{
 					ID:     ed.ID,
 					Source: subNode.ID,
@@ -298,11 +310,14 @@ func BuildTopologyLens(ctx context.Context, st *store.Store) (LensGraph, error) 
 					Label:  "IN_SUBNET",
 					Kind:   "normal",
 				})
+				dagAdj[subNode.ID] = append(dagAdj[subNode.ID], hostNode.ID)
+				inDegree[hostNode.ID]++
 			}
 
 		case model.RelResolvesTo:
 			if _, okVH := nodeMap[ed.SourceID]; okVH {
 				if _, okH := nodeMap[ed.TargetID]; okH {
+					vhostTargets[ed.SourceID] = ed.TargetID
 					graph.Edges = append(graph.Edges, GraphEdge{
 						ID:     ed.ID,
 						Source: ed.SourceID,
@@ -315,11 +330,53 @@ func BuildTopologyLens(ctx context.Context, st *store.Store) (LensGraph, error) 
 		}
 	}
 
-	// Assign layers for a clean left-to-right DAG:
-	// Layer 0: VHosts, Layer 1: Directly reachable / Gateway Hosts, Layer 2: Internal Subnets, Layer 3: Internal Hosts.
+	// Πέρασμα 3: Δυναμικός υπολογισμός Multi-Hop Layer (BFS / Longest-Path με όριο βάθους για αποφυγή κύκλων)
+	// ώστε αλυσίδες Host1 -> Subnet1 -> Host2 -> Subnet2 -> Host3(DC) να ξεδιπλώνονται σε Layers 1..N!
+	layerByID := make(map[string]int, len(nodeMap))
 	for id, n := range nodeMap {
-		if n.Type == "HOST" && hostsInSubnets[id] && !gatewayHostIDs[id] {
-			n.Layer = 3
+		switch n.Type {
+		case "VHOST":
+			layerByID[id] = 0
+		case "HOST":
+			layerByID[id] = 1
+		case "SUBNET":
+			layerByID[id] = 2
+		}
+	}
+
+	maxIter := len(nodeMap) + 2
+	if maxIter > 16 {
+		maxIter = 16
+	}
+	for iter := 0; iter < maxIter; iter++ {
+		changed := false
+		for srcID, targets := range dagAdj {
+			srcLayer := layerByID[srcID]
+			if srcLayer >= 14 {
+				continue
+			}
+			for _, dstID := range targets {
+				if layerByID[dstID] < srcLayer+1 {
+					layerByID[dstID] = srcLayer + 1
+					changed = true
+				}
+			}
+		}
+		if !changed {
+			break
+		}
+	}
+
+	// Τοποθέτηση κάθε VHOST ακριβώς μία στήλη αριστερά από τον HOST στον οποίο κάνει resolve
+	for vhID, hostID := range vhostTargets {
+		if hLayer, ok := layerByID[hostID]; ok && hLayer > 0 {
+			layerByID[vhID] = hLayer - 1
+		}
+	}
+
+	for id, n := range nodeMap {
+		if l, ok := layerByID[id]; ok {
+			n.Layer = l
 			nodeMap[id] = n
 		}
 	}
@@ -1101,7 +1158,21 @@ func GetNodeInspectorDetail(ctx context.Context, st *store.Store, nodeID string,
 		relRows.Close()
 	}
 
+	if n.Type == model.NodeFinding {
+		_ = st.DB().QueryRowContext(ctx, `
+			SELECT id, status FROM edges
+			WHERE target_id = ? AND relation_type = 'HAS_FINDING'
+			LIMIT 1
+		`, n.ID).Scan(&detail.FindingEdgeID, &detail.FindingStatus)
+	}
+
 	if n.Type == model.NodeHost {
+		// Υπολογισμός multi-hop διαδρομής & έτοιμων εντολών proxychains/nmap για τον Host
+		eng := engine.New(st)
+		if rp, rErr := eng.ResolveRouteToTarget(ctx, n.Label); rErr == nil {
+			detail.Route = &rp
+		}
+
 		// 1. Load all Services (EXTERNAL & LOCAL_ONLY) of the Host.
 		sRows, sErr := st.DB().QueryContext(ctx, `
 			SELECT svc.id, svc.properties_json

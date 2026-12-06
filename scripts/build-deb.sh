@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Build Debian / Kali Linux (.deb) packages for Rakos (amd64 / arm64).
 # Usage: ./scripts/build-deb.sh [version] [arch]
-# Example: ./scripts/build-deb.sh 0.7.0 amd64
+# Example: ./scripts/build-deb.sh 1.0.0 amd64
 set -euo pipefail
 
-RAW_VERSION="${1:-0.7.0}"
+RAW_VERSION="${1:-1.0.0}"
 DEB_VERSION="${RAW_VERSION#v}"
 DEB_ARCH="${2:-amd64}"
 

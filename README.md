@@ -55,7 +55,7 @@ git clone https://github.com/Kontses/rakos.git
 cd rakos
 chmod +x scripts/install.sh && ./scripts/install.sh
 ```
-*(You can also build a local `.deb` package directly with `./scripts/build-deb.sh 0.7.0 amd64` — see [docs/APT_MAINTAINER_GUIDE.md](docs/APT_MAINTAINER_GUIDE.md).)*
+*(You can also build a local `.deb` package directly with `./scripts/build-deb.sh 1.0.0 amd64` — see [docs/APT_MAINTAINER_GUIDE.md](docs/APT_MAINTAINER_GUIDE.md).)*
 
 ### Option 3: Windows 11 (PowerShell)
 ```powershell
@@ -128,7 +128,7 @@ Run `rakos --help`, `rakos <command> --help`, or `man rakos` (on Linux) for deta
 | `rakos add <identity\|secret\|access\|pivot\|local-port>` | Fast manual entry for users, secrets, shells, internal ports, and tunnels. |
 | `rakos attach <file>` / `promote <art>` | Attach raw artifacts with SHA-256 and promote confirmed vectors into findings. |
 | `rakos verify` / `fp` / `oos <id>` | Lock a finding as `VERIFIED`, `FALSE_POSITIVE`, or `OUT_OF_SCOPE`. |
-| `rakos ui [--port 8484] [--open]` | Optional offline Graph UI (Topology, Blast Radius, Attack Path & PNG export). |
+| `rakos ui [--port 8484] [--open]` | Offline 60fps Graph UI (Multi-Hop Topology, Blast Radius, Attack Path, `● Live` Auto-Sync, 1-Click Triage & PNG export). |
 | `rakos mcp` | Start the JSON-RPC 2.0 Model Context Protocol server over `stdio`. |
 | `rakos export [-o report.md]` | Generate a Markdown assessment report with a full SHA-256 evidence manifest. |
 
@@ -167,6 +167,6 @@ If you install, fine-tune, or contribute to **Rakos** via Git on Kali Linux, fol
    git rebase origin/main
    ./scripts/install.sh
    ```
-5. **Contributing & Release Tagging:** Keep all code, comments, and docs in **English**, and verify `gofmt`, `go vet ./...`, and `go test ./...` pass before opening a Pull Request. Maintainers publish signed APT `.deb` releases via semver tags (`git tag v0.7.0 && git push origin v0.7.0` — see [docs/APT_MAINTAINER_GUIDE.md](docs/APT_MAINTAINER_GUIDE.md)).
+5. **Contributing & Release Tagging:** Keep all code, comments, and docs in **English**, and verify `gofmt`, `go vet ./...`, and `go test ./...` pass before opening a Pull Request. Maintainers publish signed APT `.deb` releases via semver tags (`git tag v1.0.0 && git push origin v1.0.0` — see [docs/APT_MAINTAINER_GUIDE.md](docs/APT_MAINTAINER_GUIDE.md)).
 
 See [DESIGN.md](DESIGN.md) for architecture invariants and database schema specifications.

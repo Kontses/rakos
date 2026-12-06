@@ -16,6 +16,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Kontses/rakos/internal/engine"
+	"github.com/Kontses/rakos/internal/model"
 	"github.com/Kontses/rakos/internal/store"
 )
 
@@ -58,11 +60,13 @@ func (s *Server) Handler() (http.Handler, error) {
 	mux.HandleFunc("/api/health", s.handleHealth)
 	mux.HandleFunc("/api/meta", s.handleMeta)
 	mux.HandleFunc("/api/search", s.handleSearch)
+	mux.HandleFunc("/api/principals", s.handlePrincipals)
 	mux.HandleFunc("/api/graph/topology", s.handleTopology)
 	mux.HandleFunc("/api/graph/blast-radius", s.handleBlastRadius)
 	mux.HandleFunc("/api/graph/attack-path", s.handleAttackPath)
 	mux.HandleFunc("/api/graph/host", s.handleHostFocus)
 	mux.HandleFunc("/api/node", s.handleNodeDetail)
+	mux.HandleFunc("/api/triage", s.handleTriage)
 	mux.HandleFunc("/api/save-evidence", s.handleSaveEvidence)
 	mux.Handle("/", http.FileServer(http.FS(subFS)))
 
@@ -147,12 +151,128 @@ func (s *Server) handleMeta(w http.ResponseWriter, r *http.Request) {
 	}
 	pivots, _ := st.ListPivots(r.Context())
 
+	// Υπολογισμός ελαφρού revision token ώστε το Live Sync του UI να ανιχνεύει αμέσως νέες εγγραφές ή αλλαγές triage
+	var maxNodeSeen, maxEdgeSeen string
+	var statusSum int
+	_ = st.DB().QueryRowContext(r.Context(), `SELECT COALESCE(MAX(last_seen), '') FROM nodes`).Scan(&maxNodeSeen)
+	_ = st.DB().QueryRowContext(r.Context(), `SELECT COALESCE(MAX(last_seen), ''), COALESCE(SUM(status_rank), 0) FROM edges`).Scan(&maxEdgeSeen, &statusSum)
+	revision := fmt.Sprintf("n:%d|e:%d|ev:%d|rk:%d|%s|%s",
+		stats.TotalNodes, stats.TotalEdges, stats.TotalEvidence, statusSum, maxNodeSeen, maxEdgeSeen)
+
 	writeJSONResp(w, map[string]any{
-		"db_path":      filepath.ToSlash(s.cfg.DBPath),
-		"target_env":   strings.TrimSpace(os.Getenv("TARGET")),
-		"stats":        stats,
-		"pivots_count": len(pivots),
+		"db_path":        filepath.ToSlash(s.cfg.DBPath),
+		"target_env":     strings.TrimSpace(os.Getenv("TARGET")),
+		"stats":          stats,
+		"pivots_count":   len(pivots),
+		"graph_revision": revision,
 	})
+}
+
+func (s *Server) handlePrincipals(w http.ResponseWriter, r *http.Request) {
+	st, err := s.openStore()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	defer st.Close()
+
+	rows, err := st.DB().QueryContext(r.Context(), `
+		SELECT id, type, label, properties_json
+		FROM nodes
+		WHERE type IN ('IDENTITY', 'SECRET', 'CREDENTIAL')
+		ORDER BY CASE type WHEN 'IDENTITY' THEN 1 WHEN 'SECRET' THEN 2 ELSE 3 END, label ASC
+		LIMIT 100
+	`)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	defer rows.Close()
+
+	var items []SearchItem
+	for rows.Next() {
+		var it SearchItem
+		var rawProps string
+		if rows.Scan(&it.ID, &it.Type, &it.Label, &rawProps) == nil {
+			var p map[string]any
+			_ = json.Unmarshal([]byte(rawProps), &p)
+			it.Subtitle = buildSearchSubtitle(it.Type, p)
+			items = append(items, it)
+		}
+	}
+	if items == nil {
+		items = []SearchItem{}
+	}
+	writeJSONResp(w, map[string]any{"principals": items})
+}
+
+func (s *Server) handleTriage(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeErr(w, http.StatusMethodNotAllowed, errors.New("only POST is allowed"))
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 64*1024)
+	var req struct {
+		Action   string `json:"action"` // "set_status" ή "set_access"
+		TargetID string `json:"target_id"`
+		Value    string `json:"value"`
+		Note     string `json:"note"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, fmt.Errorf("invalid JSON body: %w", err))
+		return
+	}
+
+	targetID := strings.TrimSpace(req.TargetID)
+	val := strings.ToUpper(strings.TrimSpace(req.Value))
+	if targetID == "" || val == "" {
+		writeErr(w, http.StatusBadRequest, errors.New("target_id and value are required"))
+		return
+	}
+
+	st, err := s.openStore()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	defer st.Close()
+	eng := engine.New(st)
+
+	switch strings.ToLower(strings.TrimSpace(req.Action)) {
+	case "set_status":
+		edgeSt := model.EdgeStatus(val)
+		if !model.IsValidStatus(edgeSt) {
+			writeErr(w, http.StatusBadRequest, fmt.Errorf("invalid finding/edge status %q", val))
+			return
+		}
+		updated, uErr := eng.SetStatusByID(r.Context(), targetID, edgeSt, req.Note)
+		if uErr != nil {
+			writeErr(w, http.StatusBadRequest, uErr)
+			return
+		}
+		writeJSONResp(w, map[string]any{"ok": true, "updated_edges": updated, "status": val})
+
+	case "set_access":
+		switch val {
+		case "NONE", "USER_SHELL", "LOCAL_ADMIN", "SYSTEM_ROOT":
+		default:
+			writeErr(w, http.StatusBadRequest, fmt.Errorf("invalid access level %q", val))
+			return
+		}
+		// Αν το targetID είναι node ID (π.χ. host_...), βρίσκουμε το canonical_key του
+		ref := targetID
+		if n, gErr := st.GetNodeByID(r.Context(), targetID); gErr == nil && n != nil {
+			ref = n.CanonicalKey
+		}
+		if sErr := eng.SetHostAccessLevel(r.Context(), ref, val); sErr != nil {
+			writeErr(w, http.StatusBadRequest, sErr)
+			return
+		}
+		writeJSONResp(w, map[string]any{"ok": true, "access_level": val})
+
+	default:
+		writeErr(w, http.StatusBadRequest, fmt.Errorf("unknown triage action %q", req.Action))
+	}
 }
 
 func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
