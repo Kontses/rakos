@@ -27,8 +27,8 @@ import (
 	"github.com/Kontses/rakos/internal/watcher"
 )
 
-// Version is the current release version of the Rakos binary.
-const Version = "0.7.0"
+// Version is the current release version of the Rakos binary (overridable via -ldflags "-X").
+var Version = "0.7.0"
 
 // App executes Rakos command-line subcommands.
 type App struct {

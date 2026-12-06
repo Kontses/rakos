@@ -58,6 +58,24 @@ func (a *App) cmdUpdate(ctx context.Context, args []string) error {
 		return a.checkRemoteStatus(ctx)
 	}
 
+	// If Rakos was installed via APT/dpkg (/usr/bin/rakos), delegate upgrades cleanly to apt-get
+	// so package manager metadata and checksums stay consistent.
+	if !*fromRelease && runtime.GOOS == "linux" && isManagedByDpkg() {
+		fmt.Fprintln(a.Out, "[*] Detected APT/dpkg package installation — upgrading via apt-get...")
+		updCmd := exec.CommandContext(ctx, "sudo", "apt-get", "update")
+		updCmd.Stdin = os.Stdin
+		updCmd.Stdout = a.Out
+		updCmd.Stderr = a.Err
+		if err := updCmd.Run(); err != nil {
+			return fmt.Errorf("apt-get update failed: %w", err)
+		}
+		upgCmd := exec.CommandContext(ctx, "sudo", "apt-get", "install", "--only-upgrade", "-y", "rakos")
+		upgCmd.Stdin = os.Stdin
+		upgCmd.Stdout = a.Out
+		upgCmd.Stderr = a.Err
+		return upgCmd.Run()
+	}
+
 	if *fromRelease {
 		return a.updateFromGitHubRelease(ctx)
 	}
@@ -316,4 +334,18 @@ func copyBinary(src, dst string) error {
 		return err
 	}
 	return os.Rename(tmpDst, dst)
+}
+
+func isManagedByDpkg() bool {
+	if _, err := exec.LookPath("dpkg"); err != nil {
+		return false
+	}
+	exePath, err := os.Executable()
+	if err != nil {
+		return false
+	}
+	if resolved, err := filepath.EvalSymlinks(exePath); err == nil {
+		exePath = resolved
+	}
+	return exec.Command("dpkg", "-S", exePath).Run() == nil
 }

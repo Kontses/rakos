@@ -37,16 +37,27 @@ Named after *rakos* (a scrap/rag) and the **ragpicker** who pushes his cart coll
 
 ## Installation
 
-Rakos is written in **Pure Go (`CGO_ENABLED=0`)** — all dependencies are fetched and compiled into a single static binary automatically without requiring `gcc` or external SQLite libraries.
+### Option 1: Official Signed APT Repository — Kali Linux / Debian / Ubuntu *(Recommended)*
+Install Rakos (`amd64` & `arm64`) — including `/usr/bin/rakos`, `man rakos`, the Kali Menu launcher, and automatic `mktarget` / `settarget` shell hooks — and receive seamless updates via `sudo apt upgrade`:
 
-**Kali Linux / Debian / Ubuntu** *(installs `rakos`, `man rakos`, the Kali Menu icon, and out-of-the-box `mktarget` / `settarget` shell hooks)*:
+```bash
+curl -fsSL https://kontses.github.io/rakos/rakos-archive-keyring.gpg | sudo tee /usr/share/keyrings/rakos-archive-keyring.gpg >/dev/null
+echo "deb [signed-by=/usr/share/keyrings/rakos-archive-keyring.gpg] https://kontses.github.io/rakos stable main" | sudo tee /etc/apt/sources.list.d/rakos.list
+sudo apt update
+sudo apt install rakos
+```
+
+### Option 2: Build from Source (Pure Go `CGO_ENABLED=0`)
+All dependencies are fetched and compiled into a single static binary automatically without requiring `gcc` or external SQLite libraries:
+
 ```bash
 git clone https://github.com/Kontses/rakos.git
 cd rakos
 chmod +x scripts/install.sh && ./scripts/install.sh
 ```
+*(You can also build a local `.deb` package directly with `./scripts/build-deb.sh 0.7.0 amd64` — see [docs/APT_MAINTAINER_GUIDE.md](docs/APT_MAINTAINER_GUIDE.md).)*
 
-**Windows 11 (PowerShell)**:
+### Option 3: Windows 11 (PowerShell)
 ```powershell
 git clone https://github.com/Kontses/rakos.git
 cd rakos
@@ -83,9 +94,11 @@ rakos export -o report.md
 
 > **Dynamic Path Resolution:** Rakos never locks you into fixed folder names — `~/Targets` (or `$RAKOS_TARGETS_DIR`) is the only root, and you freely organize subdirectories however you prefer (`mktarget Category/Subfolder/Target` or after `cd`).
 >
-> **1-Command Self-Update:** Run `rakos update` from anywhere to upgrade Rakos to the latest GitHub version.
+> **1-Command Upgrade:** Update via `sudo apt update && sudo apt upgrade` (APT installs) or `rakos update` (from anywhere).
 >
-> **AI Agent Integration (`agy` / MCP):** Register `{"mcpServers": {"rakos": {"command": "rakos", "args": ["mcp"]}}}` in `~/.gemini/config/mcp_config.json`.
+> **AI Agent Integration (`MCP` — Agy, Claude Code, OpenCode, Cursor):**
+> - *Agy / Claude / Cursor (`mcp_config.json` / `.mcp.json`):* `{"mcpServers": {"rakos": {"command": "rakos", "args": ["mcp"]}}}`
+> - *OpenCode (`opencode.json`):* `{"mcp": {"rakos": {"type": "local", "command": ["rakos", "mcp"], "enabled": true}}}`
 
 ---
 
@@ -121,5 +134,32 @@ Run `rakos --help`, `rakos <command> --help`, or `man rakos` (on Linux) for deta
 * **Workspace & Shell Customization:** Override `RAKOS_TARGETS_DIR`, `RAKOS_DB`, and `$TARGET`, or customize the shell hooks (`internal/cli/shell.go`) to match your Zsh/Bash/PowerShell prompt.
 * **Pure Go Custom Parsers (`internal/parser/`):** Every parser is an isolated pure function (`bytes -> []GraphMutation`) with zero SQL coupling — add support for your own custom recon scripts in a few lines of Go.
 * **Open SQLite Schema & Views (`engagement.db`):** Query or extend human-readable SQL views (`v_hosts`, `v_credentials`, `v_findings`, `v_pivots`), tweak the embedded Graph UI lenses (`internal/ui/`), or connect local LLMs (e.g., Ollama) via MCP.
+
+---
+
+## Git Rules & Workflow on Kali Linux
+
+If you install, fine-tune, or contribute to **Rakos** via Git on Kali Linux, follow these repository rules to keep upgrades clean and avoid OpSec leaks:
+
+1. **Never Store Engagement Data Inside the Repo:** Keep all target workspaces outside the Git directory (under `~/Targets/` via `mktarget`). Never commit `engagement.db`, scan logs (`recon/`), `loot/`, `evidence/`, real client IPs, or credentials.
+2. **Preserve Unix (`LF`) Line Endings on Kali:** Ensure Git does not convert shell scripts to `CRLF`:
+   ```bash
+   git config core.autocrlf input
+   chmod +x scripts/*.sh
+   ```
+3. **Pulling Official Updates Cleanly:** On an unmodified clone, pull fast-forward updates and re-run the installer (or run `rakos update` from anywhere):
+   ```bash
+   git pull --ff-only origin main
+   ./scripts/install.sh
+   ```
+4. **Maintaining Personal Fine-Tuning Without Merge Conflicts:** If you customize parsers, prompts, or UI lenses for your own rig, commit your changes on a local branch instead of `main` and rebase when pulling upstream updates:
+   ```bash
+   git checkout -b local/my-kali-setup
+   # ...make your local tweaks & commit...
+   git fetch origin
+   git rebase origin/main
+   ./scripts/install.sh
+   ```
+5. **Contributing & Release Tagging:** Keep all code, comments, and docs in **English**, and verify `gofmt`, `go vet ./...`, and `go test ./...` pass before opening a Pull Request. Maintainers publish signed APT `.deb` releases via semver tags (`git tag v0.7.0 && git push origin v0.7.0` — see [docs/APT_MAINTAINER_GUIDE.md](docs/APT_MAINTAINER_GUIDE.md)).
 
 See [DESIGN.md](DESIGN.md) for architecture invariants and database schema specifications.
