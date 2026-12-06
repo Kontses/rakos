@@ -17,13 +17,17 @@ import (
 	"github.com/Kontses/rakos/internal/model"
 	"github.com/Kontses/rakos/internal/parser/certipy"
 	"github.com/Kontses/rakos/internal/parser/ffuf"
+	"github.com/Kontses/rakos/internal/parser/gobuster"
 	"github.com/Kontses/rakos/internal/parser/netexec"
 	"github.com/Kontses/rakos/internal/parser/nmap"
 	"github.com/Kontses/rakos/internal/parser/nmaptext"
 	"github.com/Kontses/rakos/internal/parser/nuclei"
 	"github.com/Kontses/rakos/internal/parser/potfile"
+	"github.com/Kontses/rakos/internal/parser/s3"
 	"github.com/Kontses/rakos/internal/parser/secretsdump"
 )
+
+const TranscriptCmdHeaderPrefix = "# rakos-cmd: "
 
 var (
 	// ErrUnsupportedFile is returned when a file does not match any known structured tool format.
@@ -40,11 +44,13 @@ const (
 	FormatNmapXML     FileFormat = "nmap"
 	FormatNmapText    FileFormat = "nmap_text"
 	FormatFfuf        FileFormat = "ffuf"
+	FormatGobuster    FileFormat = "gobuster"
 	FormatNuclei      FileFormat = "nuclei"
 	FormatNetExec     FileFormat = "netexec"
 	FormatCertipy     FileFormat = "certipy"
 	FormatPotfile     FileFormat = "potfile"
 	FormatSecretsDump FileFormat = "secretsdump"
+	FormatS3          FileFormat = "s3"
 )
 
 // FileReport describes the ingestion result for a single file.
@@ -111,25 +117,51 @@ func ShouldSkipIngestionPath(path string) bool {
 	return ShouldIgnorePath(path)
 }
 
+// StripTranscriptHeader αφαιρεί την προαιρετική γραμμή `# rakos-cmd: <cmd>` από την κορυφή ενός transcript,
+// επιστρέφοντας ξεχωριστά την εντολή εκτέλεσης και το καθαρό περιεχόμενο εξόδου.
+func StripTranscriptHeader(raw []byte) (cmdLine string, body []byte) {
+	if !bytes.HasPrefix(raw, []byte(TranscriptCmdHeaderPrefix)) {
+		return "", raw
+	}
+	nlIdx := bytes.IndexByte(raw, '\n')
+	if nlIdx < 0 {
+		return strings.TrimSpace(string(raw[len(TranscriptCmdHeaderPrefix):])), nil
+	}
+	cmdLine = strings.TrimSpace(string(raw[len(TranscriptCmdHeaderPrefix):nlIdx]))
+	return cmdLine, raw[nlIdx+1:]
+}
+
 // DetectFormat inspects file content and extension for deterministic tool identification
 // and structural completeness (settling/integrity check).
 func DetectFormat(path string, raw []byte) (FileFormat, error) {
-	trimmed := bytes.TrimSpace(raw)
+	cmdLine, body := StripTranscriptHeader(raw)
+	trimmed := bytes.TrimSpace(body)
 	if len(trimmed) == 0 {
 		return FormatUnknown, ErrFileIncomplete
 	}
 
 	ext := strings.ToLower(filepath.Ext(path))
 
-	// 1. Check Nmap XML (<nmaprun ... </nmaprun>)
-	if ext == ".xml" || bytes.HasPrefix(trimmed, []byte("<?xml")) || bytes.Contains(trimmed[:minInt(len(trimmed), 512)], []byte("<nmaprun")) {
+	// 1. Check XML formats: Nmap XML (<nmaprun>) or S3 XML (<ListBucketResult> / <ListAllMyBucketsResult>)
+	if ext == ".xml" || bytes.HasPrefix(trimmed, []byte("<?xml")) ||
+		bytes.Contains(trimmed[:minInt(len(trimmed), 1024)], []byte("<nmaprun")) ||
+		bytes.Contains(trimmed[:minInt(len(trimmed), 1024)], []byte("<ListBucketResult")) ||
+		bytes.Contains(trimmed[:minInt(len(trimmed), 1024)], []byte("<ListAllMyBucketsResult")) {
 		if bytes.Contains(trimmed, []byte("<nmaprun")) {
 			if !bytes.Contains(trimmed, []byte("</nmaprun>")) {
 				return FormatNmapXML, ErrFileIncomplete
 			}
 			return FormatNmapXML, nil
 		}
-		return FormatUnknown, ErrUnsupportedFile
+		if complete, matched := s3.LooksLikeS3(trimmed, cmdLine); matched {
+			if !complete {
+				return FormatS3, ErrFileIncomplete
+			}
+			return FormatS3, nil
+		}
+		if ext == ".xml" || bytes.HasPrefix(trimmed, []byte("<?xml")) {
+			return FormatUnknown, ErrUnsupportedFile
+		}
 	}
 
 	// 2. Check JSON / JSONL
@@ -147,13 +179,19 @@ func DetectFormat(path string, raw []byte) (FileFormat, error) {
 			return FormatUnknown, ErrUnsupportedFile
 		}
 
-		// Check single JSON document formats (e.g. ffuf -of json or certipy find -json).
+		// Check single JSON document formats (ffuf -of json, certipy find -json, aws s3api / LocalStack JSON).
 		if trimmed[0] == '{' {
 			if !json.Valid(trimmed) {
 				return FormatFfuf, ErrFileIncomplete
 			}
 			if certipy.LooksLikeCertipyJSON(trimmed) {
 				return FormatCertipy, nil
+			}
+			if complete, matched := s3.LooksLikeS3(trimmed, cmdLine); matched {
+				if !complete {
+					return FormatS3, ErrFileIncomplete
+				}
+				return FormatS3, nil
 			}
 			var probe map[string]json.RawMessage
 			if err := json.Unmarshal(trimmed, &probe); err == nil {
@@ -190,6 +228,22 @@ func DetectFormat(path string, raw []byte) (FileFormat, error) {
 		return FormatNmapText, nil
 	}
 
+	// 7. Έλεγχος Gobuster (vhost, dir, dns).
+	if complete, matched := gobuster.LooksLikeGobuster(trimmed, cmdLine); matched {
+		if !complete {
+			return FormatGobuster, ErrFileIncomplete
+		}
+		return FormatGobuster, nil
+	}
+
+	// 8. Έλεγχος AWS CLI S3 / HTTP S3 headers.
+	if complete, matched := s3.LooksLikeS3(trimmed, cmdLine); matched {
+		if !complete {
+			return FormatS3, ErrFileIncomplete
+		}
+		return FormatS3, nil
+	}
+
 	return FormatUnknown, ErrUnsupportedFile
 }
 
@@ -218,6 +272,12 @@ func isNucleiLine(line []byte) bool {
 
 // IngestFile reads, detects, and ingests a single file into the Graph Engine.
 func (r *Router) IngestFile(ctx context.Context, filePath string) (FileReport, error) {
+	return r.IngestFileWithCommand(ctx, filePath, "")
+}
+
+// IngestFileWithCommand πραγματοποιεί ingest ενός αρχείου μεταφέροντας προαιρετικό command-line context
+// (π.χ. από το `rakos run` ώστε εργαλεία όπως gobuster `-o` ή aws να διατηρούν τα flags εκτέλεσης).
+func (r *Router) IngestFileWithCommand(ctx context.Context, filePath string, explicitCmdLine string) (FileReport, error) {
 	if ShouldSkipIngestionPath(filePath) {
 		return FileReport{FilePath: filePath}, ErrUnsupportedFile
 	}
@@ -235,37 +295,54 @@ func (r *Router) IngestFile(ctx context.Context, filePath string) (FileReport, e
 		return FileReport{FilePath: filePath}, err
 	}
 
-	format, err := DetectFormat(filePath, raw)
+	headerCmd, body := StripTranscriptHeader(raw)
+	effectiveCmd := strings.TrimSpace(explicitCmdLine)
+	if effectiveCmd == "" {
+		effectiveCmd = headerCmd
+	}
+
+	// Αν δόθηκε explicitCmdLine σε αρχείο χωρίς transcript header, συνθέτουμε εικονικό header για το DetectFormat
+	detectBuf := raw
+	if headerCmd == "" && effectiveCmd != "" {
+		detectBuf = append([]byte(TranscriptCmdHeaderPrefix+effectiveCmd+"\n"), raw...)
+	}
+
+	format, err := DetectFormat(filePath, detectBuf)
 	if err != nil {
 		return FileReport{FilePath: filePath, Format: format}, err
 	}
 
 	cleanPath := filepath.ToSlash(filePath)
 	meta := model.SourceMeta{
-		ToolName:   string(format),
-		FilePath:   cleanPath,
-		ObservedAt: time.Now().UTC(),
-		IsManual:   false,
+		ToolName:    string(format),
+		FilePath:    cleanPath,
+		CommandLine: effectiveCmd,
+		ObservedAt:  time.Now().UTC(),
+		IsManual:    false,
 	}
 
 	var res engine.IngestResult
 	switch format {
 	case FormatNmapXML:
-		res, err = r.eng.IngestSnapshot(ctx, raw, meta, nmap.Parse)
+		res, err = r.eng.IngestSnapshot(ctx, body, meta, nmap.Parse)
 	case FormatFfuf:
-		res, err = r.eng.IngestSnapshot(ctx, raw, meta, ffuf.Parse)
+		res, err = r.eng.IngestSnapshot(ctx, body, meta, ffuf.Parse)
+	case FormatGobuster:
+		res, err = r.eng.IngestSnapshot(ctx, body, meta, gobuster.Parse)
 	case FormatNuclei:
-		res, err = r.eng.IngestStreamingJSONL(ctx, raw, meta, nuclei.Parse)
+		res, err = r.eng.IngestStreamingJSONL(ctx, body, meta, nuclei.Parse)
 	case FormatNetExec:
-		res, err = r.eng.IngestStreamingJSONL(ctx, raw, meta, netexec.Parse)
+		res, err = r.eng.IngestStreamingJSONL(ctx, body, meta, netexec.Parse)
 	case FormatCertipy:
-		res, err = r.eng.IngestSnapshot(ctx, raw, meta, certipy.Parse)
+		res, err = r.eng.IngestSnapshot(ctx, body, meta, certipy.Parse)
 	case FormatPotfile:
-		res, err = r.eng.IngestStreamingJSONL(ctx, raw, meta, potfile.Parse)
+		res, err = r.eng.IngestStreamingJSONL(ctx, body, meta, potfile.Parse)
 	case FormatSecretsDump:
-		res, err = r.eng.IngestStreamingJSONL(ctx, raw, meta, secretsdump.Parse)
+		res, err = r.eng.IngestStreamingJSONL(ctx, body, meta, secretsdump.Parse)
 	case FormatNmapText:
-		res, err = r.eng.IngestSnapshot(ctx, raw, meta, nmaptext.Parse)
+		res, err = r.eng.IngestSnapshot(ctx, body, meta, nmaptext.Parse)
+	case FormatS3:
+		res, err = r.eng.IngestSnapshot(ctx, body, meta, s3.Parse)
 	default:
 		return FileReport{FilePath: cleanPath}, ErrUnsupportedFile
 	}

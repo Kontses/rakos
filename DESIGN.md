@@ -109,7 +109,7 @@ rakos/
 │   ├── ingest/           # File format auto-detection & completeness router
 │   ├── watcher/          # fsnotify directory watcher with settling window
 │   ├── importer/nxcdb/   # Read-only scoped NetExec SQLite importer
-│   ├── parser/           # Pure deterministic parsers (nmap, ffuf, nuclei, netexec, certipy, potfile)
+│   ├── parser/           # Pure deterministic parsers (nmap, ffuf, gobuster, nuclei, netexec, s3, certipy, potfile)
 │   ├── cli/              # CLI commands, ANSI help, shell hooks (mktarget/settarget), self-updater
 │   ├── mcp/              # JSON-RPC 2.0 MCP server over stdio
 │   ├── ui/               # Optional embedded offline Query-First Graph Explorer UI

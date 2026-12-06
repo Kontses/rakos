@@ -9,9 +9,9 @@ on:
   workflow_dispatch:
     inputs:
       release_version:
-        description: "Package version to publish to the APT repository (e.g. 1.0.0)"
+        description: "Package version to publish to the APT repository (e.g. 1.0.1)"
         required: false
-        default: "1.0.0"
+        default: "1.0.1"
 
 permissions:
   contents: write
@@ -44,7 +44,7 @@ jobs:
             VER="${{ inputs.release_version }}"
             VER="${VER#v}"
           else
-            VER="1.0.0"
+            VER="1.0.1"
           fi
 
           mkdir -p dist

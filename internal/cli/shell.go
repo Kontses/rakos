@@ -861,6 +861,19 @@ nxc() {
 netexec() {
     if _rakos_has_active_workspace; then command rakos run -- netexec "$@"; else command netexec "$@"; fi
 }
+gobuster() {
+    if _rakos_has_active_workspace; then command rakos run -- gobuster "$@"; else command gobuster "$@"; fi
+}
+aws() {
+    if _rakos_has_active_workspace; then
+        case "${1:-}" in
+            s3|s3api) command rakos run -- aws "$@" ;;
+            *) command aws "$@" ;;
+        esac
+    else
+        command aws "$@"
+    fi
+}
 `
 
 const zshMissingFlagsHintHook = `
@@ -887,6 +900,12 @@ _rakos_preexec_hint() {
             case "$cmd" in *-jsonl*|*-o\ *|*-h*|*--help*) ;; *)
                 echo "[rakos hint] Missing -jsonl -o on nuclei — prefix with 'rk' (or use 'rakos shell zsh --wrap') to auto-capture." >&2 ;;
             esac ;;
+        *gobuster\ *)
+            case "$cmd" in *-o\ *|*--output*|*-h*|*--help*) ;; *)
+                echo "[rakos hint] Missing -o on gobuster — prefix with 'rk' (or use 'rakos shell zsh --wrap') to auto-capture." >&2 ;;
+            esac ;;
+        *aws\ s3\ *|*aws\ s3api\ *)
+            echo "[rakos hint] Running AWS S3 without capture — prefix with 'rk' (or use 'rakos shell zsh --wrap') to auto-ingest buckets." >&2 ;;
     esac
 }
 if command -v add-zsh-hook >/dev/null 2>&1; then
@@ -904,4 +923,12 @@ function global:nmap   { if (_RakosHasActiveWorkspace) { & rakos run -- nmap @ar
 function global:ffuf   { if (_RakosHasActiveWorkspace) { & rakos run -- ffuf @args }   else { & (Get-Command ffuf -CommandType Application).Source @args } }
 function global:nuclei { if (_RakosHasActiveWorkspace) { & rakos run -- nuclei @args } else { & (Get-Command nuclei -CommandType Application).Source @args } }
 function global:nxc    { if (_RakosHasActiveWorkspace) { & rakos run -- nxc @args }    else { & (Get-Command nxc -CommandType Application).Source @args } }
+function global:gobuster { if (_RakosHasActiveWorkspace) { & rakos run -- gobuster @args } else { & (Get-Command gobuster -CommandType Application).Source @args } }
+function global:aws {
+    if ((_RakosHasActiveWorkspace) -and ($args.Count -gt 0) -and ($args[0] -in @("s3", "s3api"))) {
+        & rakos run -- aws @args
+    } else {
+        & (Get-Command aws -CommandType Application).Source @args
+    }
+}
 `

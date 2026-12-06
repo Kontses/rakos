@@ -934,18 +934,33 @@ func findHostIDForFinding(ctx context.Context, st *store.Store, findingEdgeID st
 		_ = st.DB().QueryRowContext(ctx, `SELECT id FROM nodes WHERE type = 'HOST' LIMIT 1`).Scan(&hid)
 		return hid
 	case "SERVICE":
-		var hid string
-		_ = st.DB().QueryRowContext(ctx, `SELECT source_id FROM edges WHERE target_id = ? AND relation_type = 'EXPOSES' LIMIT 1`, srcID).Scan(&hid)
-		return hid
+		return resolveHostFromServiceID(ctx, st, srcID)
 	case "ENDPOINT":
-		var svcID, hid string
+		var svcID string
 		_ = st.DB().QueryRowContext(ctx, `SELECT source_id FROM edges WHERE target_id = ? AND relation_type = 'HAS_ENDPOINT' LIMIT 1`, srcID).Scan(&svcID)
 		if svcID != "" {
-			_ = st.DB().QueryRowContext(ctx, `SELECT source_id FROM edges WHERE target_id = ? AND relation_type = 'EXPOSES' LIMIT 1`, svcID).Scan(&hid)
+			return resolveHostFromServiceID(ctx, st, svcID)
 		}
-		return hid
+		return ""
 	}
 	return ""
+}
+
+func resolveHostFromServiceID(ctx context.Context, st *store.Store, svcID string) string {
+	var hid string
+	_ = st.DB().QueryRowContext(ctx, `SELECT source_id FROM edges WHERE target_id = ? AND relation_type = 'EXPOSES' LIMIT 1`, svcID).Scan(&hid)
+	if hid != "" {
+		return hid
+	}
+	// Αν η υπηρεσία δημιουργήθηκε πάνω σε VHOST (π.χ. s3.thetoppers.htb), ακολουθούμε SERVES_VHOST -> VHOST -> RESOLVES_TO -> HOST
+	_ = st.DB().QueryRowContext(ctx, `
+		SELECT er.target_id
+		FROM edges es
+		JOIN edges er ON er.source_id = es.target_id AND er.relation_type = 'RESOLVES_TO'
+		WHERE es.source_id = ? AND es.relation_type = 'SERVES_VHOST'
+		LIMIT 1
+	`, svcID).Scan(&hid)
+	return hid
 }
 
 // BuildHostFocusLens builds Lens 4: Single-HOST Focus (10–25 high-signal nodes).
@@ -1206,7 +1221,27 @@ func GetNodeInspectorDetail(ctx context.Context, st *store.Store, nodeID string,
 			return detail.Services[i].Port < detail.Services[j].Port
 		})
 
-		// 2. Load up to 25 notable Endpoints / SMB Shares of the Host.
+		// 2. Load up to 25 notable Endpoints / SMB Shares / S3 Buckets of the Host (including VHost-backed services).
+		vhostSvcRows, vsErr := st.DB().QueryContext(ctx, `
+			SELECT DISTINCT es.source_id
+			FROM edges er
+			JOIN edges es ON es.target_id = er.source_id AND es.relation_type = 'SERVES_VHOST'
+			WHERE er.target_id = ? AND er.relation_type = 'RESOLVES_TO'
+		`, n.ID)
+		if vsErr == nil {
+			seenSvc := make(map[string]bool, len(svcIDList))
+			for _, existing := range svcIDList {
+				seenSvc[existing] = true
+			}
+			for vhostSvcRows.Next() {
+				var vsid string
+				if vhostSvcRows.Scan(&vsid) == nil && vsid != "" && !seenSvc[vsid] {
+					seenSvc[vsid] = true
+					svcIDList = append(svcIDList, vsid)
+				}
+			}
+			vhostSvcRows.Close()
+		}
 		for _, sid := range svcIDList {
 			epRows, epErr := st.DB().QueryContext(ctx, `
 				SELECT ep.id, ep.label, ep.properties_json

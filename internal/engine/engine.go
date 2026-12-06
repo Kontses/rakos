@@ -27,6 +27,7 @@ type ParserFunc func(raw []byte, meta model.SourceMeta) ([]model.GraphMutation, 
 type IngestResult struct {
 	EvidenceID       string
 	SkippedDuplicate bool
+	EmptyScanWarning string
 	NodesTouched     int
 	EdgesTouched     int
 	BytesProcessed   int
@@ -70,7 +71,31 @@ func (e *Engine) IngestSnapshot(ctx context.Context, raw []byte, meta model.Sour
 		return IngestResult{}, fmt.Errorf("parser error (%s): %w", meta.ToolName, err)
 	}
 
-	evID := canon.DeterministicID("ev", meta.ToolName+":"+hashHex)
+	// Αν το scan ήταν κενό (π.χ. `0 hosts scanned` ή `No targets were specified` λόγω URL αντί IP στο nmap),
+	// αποφεύγουμε να ρυπάνουμε τον πίνακα evidence με κενές εγγραφές και επιστρέφουμε καθαρή προειδοποίηση.
+	if countMutationEntities(mutations) == 0 && !meta.IsManual {
+		return IngestResult{
+			EmptyScanWarning: buildEmptyScanWarning(meta.ToolName, raw),
+			BytesProcessed:   len(raw),
+		}, nil
+	}
+
+	// Dedupe evidence ανά raw_file_path: όταν το ίδιο αρχείο εξόδου (π.χ. recon/all_ports.txt) ξαναγράφεται,
+	// ενημερώνουμε την υπάρχουσα εγγραφή evidence αντί να δημιουργούμε πολλαπλά ορφανά αντίγραφα.
+	var evID string
+	if !meta.IsManual && meta.FilePath != "" {
+		_ = e.store.DB().QueryRowContext(ctx,
+			`SELECT id FROM evidence WHERE raw_file_path = ? AND source_tool = ? LIMIT 1`,
+			meta.FilePath, meta.ToolName,
+		).Scan(&evID)
+		if evID == "" {
+			evID = canon.DeterministicID("ev", meta.ToolName+":file:"+meta.FilePath)
+		}
+	}
+	if evID == "" {
+		evID = canon.DeterministicID("ev", meta.ToolName+":"+hashHex)
+	}
+
 	res, err := e.commitMutations(ctx, evID, hashHex, int64(len(raw)), mutations, meta)
 	if err != nil {
 		return IngestResult{}, err
@@ -227,6 +252,11 @@ func (e *Engine) commitMutations(
 			}
 			edgesTouched++
 		}
+	}
+
+	// Αυτόματη σύνδεση subdomain VHosts (π.χ. s3.thetoppers.htb) στον μοναδικό HOST του parent domain (π.χ. thetoppers.htb -> 10.129.179.48).
+	if err := autoLinkSubdomainVHostsTx(ctx, tx, ts, evID); err != nil {
+		return IngestResult{}, err
 	}
 
 	if err := tx.Commit(); err != nil {
@@ -624,6 +654,118 @@ func autoLinkHostsToSubnetsTx(ctx context.Context, tx *sql.Tx, ts string, evID s
 	return nil
 }
 
+// autoLinkSubdomainVHostsTx συνδέει ορφανά subdomain VHOSTs (π.χ. s3.thetoppers.htb) στον parent HOST
+// όταν το parent domain (π.χ. thetoppers.htb) κάνει ήδη RESOLVES_TO σε έναν μοναδικό HOST στη βάση.
+func autoLinkSubdomainVHostsTx(ctx context.Context, tx *sql.Tx, ts string, evID string) error {
+	// 1. Φόρτωση όλων των VHOSTs που έχουν ήδη μοναδικό RESOLVES_TO -> HOST
+	resolvedRows, err := tx.QueryContext(ctx, `
+		SELECT lower(vh.label), MIN(ed.target_id), COUNT(DISTINCT ed.target_id)
+		FROM nodes vh
+		JOIN edges ed ON ed.source_id = vh.id AND ed.relation_type = 'RESOLVES_TO'
+		WHERE vh.type = 'VHOST'
+		GROUP BY lower(vh.label)
+	`)
+	if err != nil {
+		return err
+	}
+	parentDomainToHostID := make(map[string]string)
+	for resolvedRows.Next() {
+		var dom, hid string
+		var cnt int
+		if err := resolvedRows.Scan(&dom, &hid, &cnt); err != nil {
+			resolvedRows.Close()
+			return err
+		}
+		if cnt == 1 && dom != "" && hid != "" {
+			parentDomainToHostID[dom] = hid
+		}
+	}
+	resolvedRows.Close()
+	if len(parentDomainToHostID) == 0 {
+		return nil
+	}
+
+	// 2. Εύρεση VHOSTs χωρίς RESOLVES_TO
+	orphanRows, err := tx.QueryContext(ctx, `
+		SELECT vh.id, lower(vh.label)
+		FROM nodes vh
+		WHERE vh.type = 'VHOST'
+		  AND NOT EXISTS (
+		      SELECT 1 FROM edges ed
+		      WHERE ed.source_id = vh.id AND ed.relation_type = 'RESOLVES_TO'
+		  )
+	`)
+	if err != nil {
+		return err
+	}
+	type orphanVH struct {
+		id   string
+		fqdn string
+	}
+	var orphans []orphanVH
+	for orphanRows.Next() {
+		var o orphanVH
+		if err := orphanRows.Scan(&o.id, &o.fqdn); err != nil {
+			orphanRows.Close()
+			return err
+		}
+		orphans = append(orphans, o)
+	}
+	orphanRows.Close()
+
+	for _, o := range orphans {
+		parts := strings.Split(o.fqdn, ".")
+		var matchedHostID, matchedParent string
+		for i := 1; i+1 < len(parts); i++ {
+			candParent := strings.Join(parts[i:], ".")
+			if hid, ok := parentDomainToHostID[candParent]; ok {
+				matchedHostID = hid
+				matchedParent = candParent
+				break
+			}
+		}
+		if matchedHostID == "" {
+			continue
+		}
+
+		edgeSeed := fmt.Sprintf("%s->%s:%s", o.id, matchedHostID, model.RelResolvesTo)
+		edgeID := canon.DeterministicID("ed", edgeSeed)
+		propsJSON := fmt.Sprintf(`{"inferred_from":%q}`, matchedParent)
+		_, err := tx.ExecContext(ctx, `
+			INSERT INTO edges (id, source_id, target_id, relation_type, status, status_rank, confidence, properties_json, first_seen, last_seen)
+			VALUES (?, ?, ?, 'RESOLVES_TO', 'DISCOVERED', 1, 80, ?, ?, ?)
+			ON CONFLICT(source_id, target_id, relation_type) DO UPDATE SET last_seen = excluded.last_seen
+		`, edgeID, o.id, matchedHostID, propsJSON, ts, ts)
+		if err != nil {
+			return err
+		}
+		_, _ = tx.ExecContext(ctx, `
+			INSERT OR IGNORE INTO edge_evidence (edge_id, evidence_id, observed_at)
+			VALUES (?, ?, ?)
+		`, edgeID, evID, ts)
+	}
+	return nil
+}
+
+func countMutationEntities(mutations []model.GraphMutation) int {
+	total := 0
+	for _, m := range mutations {
+		total += len(m.Nodes) + len(m.Edges)
+	}
+	return total
+}
+
+func buildEmptyScanWarning(toolName string, raw []byte) string {
+	lower := bytes.ToLower(raw)
+	if bytes.Contains(lower, []byte("no targets were specified")) || bytes.Contains(lower, []byte("0 hosts scanned")) {
+		return "empty scan (0 hosts scanned — check target syntax, e.g. pass IP/hostname without http://)"
+	}
+	if bytes.Contains(lower, []byte("0 hosts up")) {
+		return "empty scan (0 hosts up — try -Pn if ICMP probes are blocked)"
+	}
+	return fmt.Sprintf("empty %s output (0 discovered hosts/endpoints)", toolName)
+}
+
 func mergeHostNodesTx(ctx context.Context, tx *sql.Tx, primaryID, secondaryID string) error {
 	if primaryID == secondaryID {
 		return nil
@@ -765,7 +907,28 @@ func mergeNodeProperties(existingJSON string, incoming map[string]any) (string, 
 			base[k] = mergeSamplesByStatus(base[k], v)
 			continue
 		}
+		if k == "sample_objects" {
+			base[k] = mergeBoundedStringSlice(base[k], v, 20)
+			continue
+		}
+		if k == "permissions" {
+			base[k] = mergePermissionsString(base[k], v)
+			continue
+		}
+		if k == "object_count" {
+			oldCnt := toIntValue(base[k])
+			newCnt := toIntValue(v)
+			if newCnt >= oldCnt {
+				base[k] = newCnt
+			}
+			continue
+		}
 		base[k] = v
+	}
+	if objs, ok := base["sample_objects"].([]string); ok {
+		if len(objs) > toIntValue(base["object_count"]) {
+			base["object_count"] = len(objs)
+		}
 	}
 	out, err := json.Marshal(base)
 	if err != nil {
@@ -891,4 +1054,67 @@ func appendUniqueString(slice []string, item string) []string {
 		}
 	}
 	return append(slice, item)
+}
+
+func mergeBoundedStringSlice(existingAny, incomingAny any, limit int) []string {
+	var out []string
+	appendFrom := func(v any) {
+		switch typed := v.(type) {
+		case []string:
+			for _, s := range typed {
+				if len(out) >= limit {
+					return
+				}
+				if strings.TrimSpace(s) != "" {
+					out = appendUniqueString(out, s)
+				}
+			}
+		case []any:
+			for _, it := range typed {
+				if len(out) >= limit {
+					return
+				}
+				if s, ok := it.(string); ok && strings.TrimSpace(s) != "" {
+					out = appendUniqueString(out, s)
+				}
+			}
+		}
+	}
+	appendFrom(existingAny)
+	appendFrom(incomingAny)
+	return out
+}
+
+func mergePermissionsString(existingAny, incomingAny any) string {
+	oldStr, _ := existingAny.(string)
+	newStr, _ := incomingAny.(string)
+	combined := strings.ToUpper(oldStr + "," + newStr)
+	hasRead := strings.Contains(combined, "READ")
+	hasWrite := strings.Contains(combined, "WRITE")
+	switch {
+	case hasRead && hasWrite:
+		return "READ, WRITE"
+	case hasWrite:
+		return "WRITE"
+	case hasRead:
+		return "READ"
+	default:
+		if strings.TrimSpace(newStr) != "" {
+			return newStr
+		}
+		return oldStr
+	}
+}
+
+func toIntValue(v any) int {
+	switch typed := v.(type) {
+	case int:
+		return typed
+	case int64:
+		return int(typed)
+	case float64:
+		return int(typed)
+	default:
+		return 0
+	}
 }

@@ -50,7 +50,7 @@ func ReadWatchDaemonState(dbPath string) (*WatchDaemonState, bool) {
 	return &st, isProcessAlive(st.PID)
 }
 
-func (a *App) startWatchDaemon(dbPath, watchDir string, settle time.Duration, withUI bool, uiPort int, customLog string) error {
+func (a *App) startWatchDaemon(dbPath, watchDir string, settle time.Duration, withUI bool, uiPort int, autoAttach bool, customLog string) error {
 	absDB, err := filepath.Abs(dbPath)
 	if err != nil {
 		absDB = filepath.Clean(dbPath)
@@ -92,6 +92,9 @@ func (a *App) startWatchDaemon(dbPath, watchDir string, settle time.Duration, wi
 	}
 
 	childArgs := []string{"--db", absDB, "watch", "--settle", settle.String()}
+	if autoAttach {
+		childArgs = append(childArgs, "--auto-attach")
+	}
 	uiAddr := ""
 	if withUI {
 		uiAddr = fmt.Sprintf("127.0.0.1:%d", uiPort)

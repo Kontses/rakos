@@ -86,6 +86,27 @@ type PromoteSpec struct {
 	Details     string
 }
 
+// VHostSpec περιγράφει τη χειροκίνητη καταχώρηση ενός Virtual Host (π.χ. s3.thetoppers.htb)
+// και την προαιρετική σύνδεσή του με έναν HOST (RESOLVES_TO) και SERVICE (SERVES_VHOST).
+type VHostSpec struct {
+	FQDN    string
+	HostRef string
+	Port    int
+	Scheme  string
+	Notes   string
+}
+
+// FindingSpec περιγράφει την άμεση καταχώρηση ενός ευρήματος ασφαλείας χωρίς να απαιτείται προηγούμενο ARTIFACT.
+type FindingSpec struct {
+	TargetRef string
+	Title     string
+	Category  string
+	Severity  string
+	CWE       string
+	CVE       string
+	Details   string
+}
+
 // AddIdentity registers an IDENTITY node (even without a known secret, e.g., from Kerbrute).
 func (e *Engine) AddIdentity(ctx context.Context, spec IdentitySpec) (string, error) {
 	user := strings.TrimSpace(spec.Username)
@@ -274,6 +295,12 @@ func (e *Engine) AddAccess(ctx context.Context, spec AccessSpec) error {
 	hostKey, err := e.ensureNodeForTargetRef(ctx, &mut, spec.HostRef)
 	if err != nil {
 		return err
+	}
+	// Αν δόθηκε όνομα VHost (π.χ. thetoppers.htb) που επιλύεται σε υπάρχοντα HOST, ενημερώνουμε τον ίδιο τον HOST.
+	if strings.HasPrefix(hostKey, "vhost:") {
+		if resolvedHostKey := e.lookupResolvedHostForVHost(ctx, hostKey); resolvedHostKey != "" {
+			hostKey = resolvedHostKey
+		}
 	}
 
 	upperLvl := strings.ToUpper(strings.TrimSpace(spec.Level))
@@ -591,6 +618,180 @@ func (e *Engine) PromoteArtifactToFinding(ctx context.Context, spec PromoteSpec)
 	`, ts, artID, fNode.ID)
 
 	return fNode.ID, nil
+}
+
+// AddVHost καταχωρεί χειροκίνητα έναν κόμβο VHOST (π.χ. s3.thetoppers.htb) και τον συνδέει
+// με τον αντίστοιχο HOST (RESOLVES_TO) και προαιρετικά με το SERVICE της θύρας (SERVES_VHOST).
+func (e *Engine) AddVHost(ctx context.Context, spec VHostSpec) (string, error) {
+	fqdn := canon.NormalizeFQDN(spec.FQDN)
+	if fqdn == "" || canon.IsIPAddress(fqdn) {
+		return "", errors.New("valid domain/FQDN (--name) is required and must not be an IP address")
+	}
+
+	vhKey := canon.VHostKey(fqdn)
+	var mut model.GraphMutation
+	mut.Nodes = append(mut.Nodes, model.NodeInput{
+		Type:         model.NodeVHost,
+		CanonicalKey: vhKey,
+		Label:        fqdn,
+		Properties:   map[string]any{"fqdn": fqdn},
+	})
+
+	hostKey := ""
+	if strings.TrimSpace(spec.HostRef) != "" {
+		resolved, err := e.ensureNodeForTargetRef(ctx, &mut, spec.HostRef)
+		if err != nil {
+			return "", err
+		}
+		if strings.HasPrefix(resolved, "vhost:") {
+			if mapped := e.lookupResolvedHostForVHost(ctx, resolved); mapped != "" {
+				resolved = mapped
+			}
+		}
+		if strings.HasPrefix(resolved, "host:") {
+			hostKey = resolved
+			mut.Edges = append(mut.Edges, model.EdgeInput{
+				SourceKey:  vhKey,
+				TargetKey:  hostKey,
+				Relation:   model.RelResolvesTo,
+				Status:     model.StatusVerified,
+				Confidence: 100,
+			})
+		}
+	}
+
+	if spec.Port > 0 {
+		scheme := strings.ToLower(strings.TrimSpace(spec.Scheme))
+		if scheme == "" {
+			if spec.Port == 443 || spec.Port == 8443 {
+				scheme = "https"
+			} else {
+				scheme = "http"
+			}
+		}
+		ownerKey := vhKey
+		ownerLabel := fqdn
+		if hostKey != "" {
+			ownerKey = hostKey
+			ownerLabel = strings.TrimPrefix(hostKey, "host:")
+		}
+		svcKey := canon.ServiceKey(ownerKey, "tcp", spec.Port)
+		mut.Nodes = append(mut.Nodes, model.NodeInput{
+			Type:         model.NodeService,
+			CanonicalKey: svcKey,
+			Label:        fmt.Sprintf("%s:%d/tcp (%s)", ownerLabel, spec.Port, scheme),
+			Properties: map[string]any{
+				"port":    spec.Port,
+				"proto":   "tcp",
+				"service": scheme,
+			},
+		})
+		if hostKey != "" {
+			mut.Edges = append(mut.Edges, model.EdgeInput{
+				SourceKey:  hostKey,
+				TargetKey:  svcKey,
+				Relation:   model.RelExposes,
+				Status:     model.StatusVerified,
+				Confidence: 100,
+			})
+		}
+		mut.Edges = append(mut.Edges, model.EdgeInput{
+			SourceKey:  svcKey,
+			TargetKey:  vhKey,
+			Relation:   model.RelServesVHost,
+			Status:     model.StatusVerified,
+			Confidence: 100,
+		})
+	}
+
+	if _, err := e.ApplyMutations(ctx, []model.GraphMutation{mut}, model.SourceMeta{
+		ToolName: "manual",
+		IsManual: true,
+		Notes:    spec.Notes,
+	}); err != nil {
+		return "", err
+	}
+
+	n, err := e.store.GetNodeByCanonicalKey(ctx, vhKey)
+	if err != nil {
+		return vhKey, nil
+	}
+	return n.ID, nil
+}
+
+// AddFinding καταχωρεί απευθείας έναν κόμβο FINDING (VERIFIED) πάνω σε HOST, VHOST, SERVICE ή ENDPOINT.
+func (e *Engine) AddFinding(ctx context.Context, spec FindingSpec) (string, string, error) {
+	if strings.TrimSpace(spec.TargetRef) == "" || strings.TrimSpace(spec.Title) == "" {
+		return "", "", errors.New("target and finding title (--title) are required")
+	}
+
+	var mut model.GraphMutation
+	targetKey, err := e.ensureNodeForTargetRef(ctx, &mut, spec.TargetRef)
+	if err != nil {
+		return "", "", err
+	}
+
+	cat := strings.ToUpper(defaultIfEmpty(spec.Category, string(model.CategoryVuln)))
+	sev := strings.ToLower(defaultIfEmpty(spec.Severity, "medium"))
+	slug := canon.DeterministicID("manual", spec.Title)
+	findKey := canon.FindingKey(targetKey, slug)
+
+	props := map[string]any{
+		"category":    cat,
+		"detector_id": "manual-finding",
+		"severity":    sev,
+		"matched_at":  strings.TrimSpace(spec.TargetRef),
+	}
+	if strings.TrimSpace(spec.CWE) != "" {
+		props["cwe"] = strings.ToUpper(strings.TrimSpace(spec.CWE))
+	}
+	if strings.TrimSpace(spec.CVE) != "" {
+		props["cve"] = strings.ToUpper(strings.TrimSpace(spec.CVE))
+	}
+	if strings.TrimSpace(spec.Details) != "" {
+		props["description"] = strings.TrimSpace(spec.Details)
+	}
+
+	mut.Nodes = append(mut.Nodes, model.NodeInput{
+		Type:         model.NodeFinding,
+		CanonicalKey: findKey,
+		Label:        strings.TrimSpace(spec.Title),
+		Properties:   props,
+	})
+	mut.Edges = append(mut.Edges, model.EdgeInput{
+		SourceKey:  targetKey,
+		TargetKey:  findKey,
+		Relation:   model.RelHasFinding,
+		Status:     model.StatusVerified,
+		Confidence: 100,
+	})
+
+	if _, err := e.ApplyMutations(ctx, []model.GraphMutation{mut}, model.SourceMeta{
+		ToolName: "manual",
+		IsManual: true,
+		Notes:    spec.Details,
+	}); err != nil {
+		return "", "", err
+	}
+
+	fNode, err := e.store.GetNodeByCanonicalKey(ctx, findKey)
+	if err != nil {
+		return findKey, targetKey, nil
+	}
+	return fNode.ID, targetKey, nil
+}
+
+func (e *Engine) lookupResolvedHostForVHost(ctx context.Context, vhCanonicalKey string) string {
+	var hostKey string
+	_ = e.store.DB().QueryRowContext(ctx, `
+		SELECT h.canonical_key
+		FROM nodes vh
+		JOIN edges ed ON ed.source_id = vh.id AND ed.relation_type = 'RESOLVES_TO'
+		JOIN nodes h ON h.id = ed.target_id AND h.type = 'HOST'
+		WHERE vh.canonical_key = ?
+		LIMIT 1
+	`, vhCanonicalKey).Scan(&hostKey)
+	return hostKey
 }
 
 func (e *Engine) resolveArtifactNode(ctx context.Context, ref string) (string, string, error) {

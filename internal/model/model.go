@@ -133,11 +133,12 @@ type AliasInput struct {
 
 // SourceMeta holds provenance metadata for the current ingestion batch.
 type SourceMeta struct {
-	ToolName   string
-	FilePath   string
-	ObservedAt time.Time
-	IsManual   bool
-	Notes      string
+	ToolName    string
+	FilePath    string
+	CommandLine string
+	ObservedAt  time.Time
+	IsManual    bool
+	Notes       string
 }
 
 // NodeInput is the intermediate representation (IR) of a node emitted by a parser.

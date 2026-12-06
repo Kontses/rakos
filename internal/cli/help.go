@@ -7,7 +7,7 @@ import (
 
 // ManPageRoff is the embedded Linux manual page (man 1 rakos) so `rakos man`
 // works even when only the standalone static binary is installed.
-const ManPageRoff = `.TH RAKOS 1 "December 2026" "Rakos v1.0.0" "User Commands"
+const ManPageRoff = `.TH RAKOS 1 "December 2026" "Rakos v1.0.1" "User Commands"
 .SH NAME
 rakos \- local-first graph state and context engine for penetration testing
 .SH SYNOPSIS
@@ -70,7 +70,7 @@ Example:
 		a.printHelpBlock(`Usage: rakos shell [zsh|bash|powershell] [--wrap]
 
 Prints the built-in shell integration script (mktarget, settarget, lstargets, cltarget, rk + Tab Completion).
-Pass --wrap to also wrap nmap, ffuf, nuclei, and nxc/netexec so they auto-capture via 'rakos run' whenever an active target ($RAKOS_DB) is set.
+Pass --wrap to also wrap nmap, ffuf, gobuster, nuclei, nxc/netexec, and aws s3/s3api so they auto-capture via 'rakos run' whenever an active target ($RAKOS_DB) is set.
 
 Manual activation:
   Zsh / Kali : eval "$(rakos shell zsh)"
@@ -82,7 +82,7 @@ Manual activation:
 	case "run", "exec-capture":
 		a.printHelpBlock(`Usage: rakos run [--dry-run] [--no-inject] [--out-dir <dir>] [--] <command> [args...]
 
-Executes a command while streaming live stdout/stderr, auto-injecting structured output flags when omitted (nmap -oX, ffuf -of json -o, nuclei -jsonl -o, nxc --log, certipy find -json), recording a JSONL command journal (recon/commands.jsonl), and synchronously ingesting output on exit.
+Executes a command while streaming live stdout/stderr, auto-injecting structured output flags when omitted (nmap -oX, ffuf -of json -o, gobuster -o, nuclei -jsonl -o, nxc --log, certipy find -json), capturing AWS S3 / curl XML transcripts, recording a JSONL command journal (recon/commands.jsonl), and synchronously ingesting output on exit.
 Recognizes tools even behind wrappers such as sudo, proxychains / proxychains4, env, or time.
 
 Options:
@@ -120,7 +120,7 @@ Options:
 	case "ingest":
 		a.printHelpBlock(`Usage: rakos ingest <file_or_dir>
 
-Automatically detects and ingests scan outputs (Nmap XML + fallback .nmap/.gnmap, ffuf JSON, Nuclei JSONL, NetExec logs & --sam/--ntds dumps, Impacket secretsdump, Certipy JSON, Hashcat potfile) with SHA-256/offset idempotency.
+Automatically detects and ingests scan outputs (Nmap XML + fallback .nmap/.gnmap, ffuf JSON, Gobuster vhost/dir/dns, Nuclei JSONL, NetExec logs & --sam/--ntds dumps, AWS S3 / S3API / S3 XML / LocalStack, Impacket secretsdump, Certipy JSON, Hashcat potfile) with SHA-256/offset idempotency.
 
 Examples:
   rakos ingest recon/nmap_initial.xml
@@ -137,14 +137,15 @@ Example:
 		return true
 
 	case "watch":
-		a.printHelpBlock(`Usage: rakos watch [dir] [--daemon | --status | --stop] [--log <file>] [--settle 750ms] [--ui]
+		a.printHelpBlock(`Usage: rakos watch [dir] [--daemon | --status | --stop] [--auto-attach] [--log <file>] [--settle 750ms] [--ui]
 
-Passively watches the target workspace via fsnotify, logs unsupported files dropped into recon/, and automatically ingests completed scan outputs once file writes settle.
+Passively watches the target workspace via fsnotify, queues suggestions from loot/exploits/, warns on empty scans, and automatically ingests completed scan outputs once file writes settle.
 
 Options:
   --daemon              Detach watcher in the background (PID & logs stored in .rakos/)
   --status              Check background watcher PID status and recent log tail
   --stop                Gracefully stop the background watcher daemon
+  --auto-attach         Opt-in: automatically attach unsupported files dropped into loot/ or exploits/
   --log <file>          Write watcher output/warnings to a log file
   --settle <duration>   File write settle/debounce window (default: 750ms)
   --ui                  Start the optional local Graph UI alongside the watcher on 127.0.0.1
@@ -187,6 +188,8 @@ Fast one-line graph mutations (Tier 2 Micro-CLI):
   rakos add identity   --user <U> [--scope corp.local] [--spn ...] [--source kerbrute]
   rakos add secret     --type <password|ntlm_hash|ssh_key|...> --value <V_or_@file> [--user U] [--auth-to IP] [--failed-on IP] [--verified]
   rakos add access     [--host IP_or_$TARGET] --level <USER_SHELL|LOCAL_ADMIN|SYSTEM_ROOT> [--via ssh|winrm] [--user U]
+  rakos add vhost      --name <s3.domain.tld> [--host IP_or_$TARGET] [--port 80]
+  rakos add finding    [--host IP_or_$TARGET] --title "<title>" [--category VULN|MISCONFIG|PRIVESC|AD_ABUSE] [--severity critical] [--cwe CWE-284] [-d "..."]
   rakos add pivot      --subnet <172.16.10.0/24> [--via IP_or_$TARGET] [--tool ligolo-ng] [--interface ligolo0] [--proxy socks5://...]
   rakos add local-port [--host IP_or_$TARGET] --port <3306> [--service mysql] [--bind 127.0.0.1]`)
 		return true
@@ -238,7 +241,7 @@ Multi-hop pivot discovery and route resolution:
   rakos reject <suggestion_id | --all>
 
 High-confidence loot & evidence extractor with a safe review queue (.rakos/suggestions.json):
-  Detects HTB/CTF/32-hex flags (user.txt, root.txt, flag.txt), SSH/PEM private keys, .kdbx/.pfx/.ccache containers, 'net use' credentials, and .env / wp-config secrets without polluting engagement.db until explicitly accepted.`)
+  Detects HTB/CTF/32-hex flags (user.txt, root.txt, flag.txt, command transcripts), shell access ('id' / 'NT AUTHORITY\SYSTEM' in transcripts), SSH/PEM private keys, .kdbx/.pfx/.ccache containers, 'net use' credentials, and .env / wp-config secrets without polluting engagement.db until explicitly accepted.`)
 		return true
 
 	case "status", "hosts", "findings", "gaps", "trace", "verify", "fp", "oos", "note", "host":

@@ -28,7 +28,7 @@ import (
 )
 
 // Version is the current release version of the Rakos binary (overridable via -ldflags "-X").
-var Version = "1.0.0"
+var Version = "1.0.1"
 
 // App executes Rakos command-line subcommands.
 type App struct {
@@ -300,7 +300,13 @@ func (a *App) cmdIngest(ctx context.Context, dbPath string, args []string) error
 
 	ingestedCount := 0
 	skippedCount := 0
+	warnCount := 0
 	for _, rep := range reports {
+		if rep.Result.EmptyScanWarning != "" {
+			warnCount++
+			fmt.Fprintf(a.Err, "  [WARN] [%s] %s: %s\n", rep.Format, rep.FilePath, rep.Result.EmptyScanWarning)
+			continue
+		}
 		if rep.Result.SkippedDuplicate {
 			skippedCount++
 			fmt.Fprintf(a.Out, "  [=] skipped (already ingested): %s (%s)\n", rep.FilePath, rep.Format)
@@ -310,7 +316,11 @@ func (a *App) cmdIngest(ctx context.Context, dbPath string, args []string) error
 		fmt.Fprintf(a.Out, "  [+] ingested [%s] %s -> nodes: %d, edges: %d (%s)\n",
 			rep.Format, rep.FilePath, rep.Result.NodesTouched, rep.Result.EdgesTouched, rep.Result.EvidenceID)
 	}
-	fmt.Fprintf(a.Out, "Completed: %d new/updated files, %d duplicates skipped.\n", ingestedCount, skippedCount)
+	if warnCount > 0 {
+		fmt.Fprintf(a.Out, "Completed: %d new/updated files, %d duplicates skipped, %d empty scan warnings.\n", ingestedCount, skippedCount, warnCount)
+	} else {
+		fmt.Fprintf(a.Out, "Completed: %d new/updated files, %d duplicates skipped.\n", ingestedCount, skippedCount)
+	}
 	return nil
 }
 
@@ -323,6 +333,7 @@ func (a *App) cmdWatch(ctx context.Context, dbPath string, args []string) error 
 	daemonMode := fs.Bool("daemon", false, "run watcher detached in the background (.rakos/watch.pid)")
 	statusMode := fs.Bool("status", false, "show status and recent log of the background watcher daemon")
 	stopMode := fs.Bool("stop", false, "stop the running background watcher daemon")
+	autoAttach := fs.Bool("auto-attach", false, "opt-in: automatically attach files dropped into loot/ or exploits/")
 	logPath := fs.String("log", "", "optional log file path for watcher events")
 	asJSON := fs.Bool("json", false, "output --status in JSON format")
 	if err := fs.Parse(reorderFlagsFirst(args)); err != nil {
@@ -349,7 +360,7 @@ func (a *App) cmdWatch(ctx context.Context, dbPath string, args []string) error 
 	}
 
 	if *daemonMode {
-		return a.startWatchDaemon(dbPath, watchDir, *settle, *withUI, *uiPort, *logPath)
+		return a.startWatchDaemon(dbPath, watchDir, *settle, *withUI, *uiPort, *autoAttach, *logPath)
 	}
 
 	outWriter := a.Out
@@ -370,28 +381,81 @@ func (a *App) cmdWatch(ctx context.Context, dbPath string, args []string) error 
 	}
 	defer st.Close()
 
+	sigCtx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	hintedPaths := make(map[string]bool)
+	resolveBestTargetHint := func() string {
+		if hosts, hErr := st.ListHostSummaries(sigCtx); hErr == nil && len(hosts) == 1 {
+			return hosts[0].IPOrName
+		}
+		if tEnv := TargetOrEnv(""); tEnv != "" {
+			return tEnv
+		}
+		return "<target_ip>"
+	}
+
 	router := ingest.NewRouter(eng)
 	w := watcher.New(router, watcher.Config{
 		RootDir:      watchDir,
 		SettleWindow: *settle,
 		OnIngested: func(rep ingest.FileReport) {
 			now := time.Now().Format("15:04:05")
+			if rep.Result.EmptyScanWarning != "" {
+				fmt.Fprintf(errWriter, "[%s] ! [WARN] [%s] %s: %s\n",
+					now, rep.Format, rep.FilePath, rep.Result.EmptyScanWarning)
+				return
+			}
 			fmt.Fprintf(outWriter, "[%s] + [%s] %s -> nodes: %d, edges: %d (%s)\n",
 				now, rep.Format, rep.FilePath, rep.Result.NodesTouched, rep.Result.EdgesTouched, rep.Result.EvidenceID)
 		},
 		OnIgnored: func(path string) {
 			now := time.Now().Format("15:04:05")
+			slashPath := filepath.ToSlash(path)
+
+			// Σάρωση νέων αρχείων για high-confidence suggestions (flags, SSH keys, .env, shell access)
+			if queuedCnt, _, qErr := ScanAndEnqueueWorkspaceSuggestions(dbPath, path); qErr == nil && queuedCnt > 0 {
+				fmt.Fprintf(outWriter, "[%s] * queued %d suggestion(s) from %s -> run 'rakos suggest'\n",
+					now, queuedCnt, slashPath)
+			}
+
+			isLootOrExploit := isUnderLootOrExploitsDir(slashPath)
+			if *autoAttach && isLootOrExploit {
+				tgt := resolveBestTargetHint()
+				if tgt != "" && tgt != "<target_ip>" {
+					if artID, _, aErr := eng.AttachArtifact(sigCtx, engine.AttachSpec{
+						FilePath:  path,
+						TargetRef: tgt,
+						Kind:      "loot",
+						Notes:     "Auto-attached by rakos watch --auto-attach",
+					}); aErr == nil {
+						fmt.Fprintf(outWriter, "[%s] + [artifact] auto-attached %s -> %s (%s)\n",
+							now, slashPath, tgt, artID)
+						return
+					}
+				}
+			}
+
+			if hintedPaths[slashPath] {
+				return
+			}
+			hintedPaths[slashPath] = true
+
+			if isLootOrExploit {
+				tgt := resolveBestTargetHint()
+				fmt.Fprintf(errWriter, "[%s] i artifact candidate %s -> rakos attach %s --target %s --kind loot\n",
+					now, slashPath, slashPath, tgt)
+				return
+			}
+
 			fmt.Fprintf(errWriter, "[%s] ? ignored unsupported file %s (tip: use -oX/-of json/--log or 'rakos attach')\n",
-				now, filepath.ToSlash(path))
+				now, slashPath)
 		},
 		OnError: func(path string, err error) {
 			now := time.Now().Format("15:04:05")
 			fmt.Fprintf(errWriter, "[%s] ! error on %s: %v\n", now, path, err)
 		},
 	})
-
-	sigCtx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
-	defer stop()
 
 	if *withUI {
 		uiAddr := fmt.Sprintf("127.0.0.1:%d", *uiPort)
@@ -688,16 +752,23 @@ func (a *App) cmdNote(ctx context.Context, dbPath string, args []string) error {
 	fs := flag.NewFlagSet("note", flag.ContinueOnError)
 	fs.SetOutput(a.Err)
 	target := fs.String("target", "", "target (IP, domain, node ID, or canonical_key)")
+	hostAlias := fs.String("host", "", "alias for --target")
 	title := fs.String("title", "", "finding or observation title")
 	category := fs.String("category", "VULN", "category (VULN, PRIVESC, AD_ABUSE, MISCONFIG)")
 	severity := fs.String("severity", "info", "severity (info, low, medium, high, critical)")
+	cwe := fs.String("cwe", "", "optional CWE identifier")
+	cve := fs.String("cve", "", "optional CVE identifier")
 	details := fs.String("d", "", "detailed description / business logic note")
 	if err := fs.Parse(reorderFlagsFirst(args)); err != nil {
 		return err
 	}
-	effTarget := TargetOrEnv(*target)
+	rawTarget := strings.TrimSpace(*target)
+	if rawTarget == "" {
+		rawTarget = strings.TrimSpace(*hostAlias)
+	}
+	effTarget := TargetOrEnv(rawTarget)
 	if effTarget == "" || strings.TrimSpace(*title) == "" {
-		return errors.New("usage: rakos note [--target <ip_or_$TARGET>] --title \"<title>\" [--category VULN|PRIVESC|AD_ABUSE] [--severity high] [-d \"details\"]")
+		return errors.New("usage: rakos note [--target <ip_or_$TARGET>] --title \"<title>\" [--category VULN|PRIVESC|AD_ABUSE|MISCONFIG] [--severity high] [-d \"details\"]")
 	}
 
 	st, eng, err := openEngine(dbPath)
@@ -719,6 +790,12 @@ func (a *App) cmdNote(ctx context.Context, dbPath string, args []string) error {
 		"detector_id": "manual-note",
 		"severity":    strings.ToLower(strings.TrimSpace(*severity)),
 		"matched_at":  effTarget,
+	}
+	if strings.TrimSpace(*cwe) != "" {
+		props["cwe"] = strings.ToUpper(strings.TrimSpace(*cwe))
+	}
+	if strings.TrimSpace(*cve) != "" {
+		props["cve"] = strings.ToUpper(strings.TrimSpace(*cve))
 	}
 	if *details != "" {
 		props["description"] = *details
@@ -757,7 +834,7 @@ func (a *App) cmdNote(ctx context.Context, dbPath string, args []string) error {
 
 func (a *App) cmdHostAction(ctx context.Context, dbPath string, args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: rakos host <set-access|merge> ...")
+		return errors.New("usage: rakos host <set-access|merge|rm> ...")
 	}
 	st, eng, err := openEngine(dbPath)
 	if err != nil {
@@ -802,9 +879,25 @@ func (a *App) cmdHostAction(ctx context.Context, dbPath string, args []string) e
 		fmt.Fprintf(a.Out, "Merged node %s into %s\n", secKey, primKey)
 		return nil
 
+	case "rm", "remove", "delete", "prune":
+		if len(args) < 2 {
+			return errors.New("usage: rakos host rm <ip_or_host_id>")
+		}
+		label, deletedCnt, err := eng.RemoveHost(ctx, args[1])
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(a.Out, "Removed stale host %s (%d graph nodes pruned)\n", label, deletedCnt)
+		return nil
+
 	default:
-		return fmt.Errorf("unknown host subcommand %q (available: set-access, merge)", args[0])
+		return fmt.Errorf("unknown host subcommand %q (available: set-access, merge, rm)", args[0])
 	}
+}
+
+func isUnderLootOrExploitsDir(slashPath string) bool {
+	lower := "/" + strings.TrimPrefix(strings.ToLower(slashPath), "./")
+	return strings.Contains(lower, "/loot/") || strings.Contains(lower, "/exploits/")
 }
 
 func (a *App) cmdTrace(ctx context.Context, dbPath string, args []string) error {
@@ -929,7 +1022,7 @@ func isBooleanFlag(f string) bool {
 		"--reveal", "-reveal", "--agy", "-agy", "--include-raw-secrets", "-include-raw-secrets",
 		"--verified-only", "-verified-only", "--open", "-open", "--ui", "-ui",
 		"--wrap", "-wrap", "--wrap-tools", "-wrap-tools",
-		"--daemon", "-daemon", "--status", "-status", "--stop", "-stop",
+		"--daemon", "-daemon", "--status", "-status", "--stop", "-stop", "--auto-attach", "-auto-attach",
 		"--apply", "-apply", "--all", "-all":
 		return true
 	default:
@@ -1025,7 +1118,7 @@ func minInt(a, b int) int {
 }
 
 func (a *App) printUsage() {
-	raw := `Rakos — Local Graph-Based State & Context Engine (v1.0.0)
+	raw := `Rakos — Local Graph-Based State & Context Engine (v1.0.1)
 
 Usage:
   rakos [--db engagement.db] <command> [options]
@@ -1037,10 +1130,10 @@ Workspace, Shell Integration & Updates:
   update [--check] [--release]   Upgrade Rakos automatically to the latest GitHub release or main
 
 Tier 1 — Command Capture, Passive Ingestion, AI Server & Graph UI:
-  run [--] <cmd> [args...]       Run any tool with auto-injected output flags (-oX/--log/-of json) & ingest on exit
-  ingest <file_or_dir>           Ingest outputs (nmap XML/text/gnmap, ffuf, nuclei, nxc, secretsdump, certipy, potfile)
+  run [--] <cmd> [args...]       Run any tool with auto-injected output flags (-oX/--log/-of json/-o) & ingest on exit
+  ingest <file_or_dir>           Ingest outputs (nmap, ffuf, gobuster, nuclei, nxc, s3/aws, secretsdump, certipy, potfile)
   import-nxc <db> [--subnet C]   Safely import (read-only) from a NetExec SQLite DB with scope filtering
-  watch [dir] [--daemon|--ui]    Passively watch workspace (--daemon, --status, --stop, --log)
+  watch [dir] [--daemon|--ui]    Passively watch workspace (--daemon, --status, --stop, --auto-attach, --log)
   ui [--port 8484] [--open]      Launch optional visual Graph UI (127.0.0.1, Query-First 4 Lenses)
   mcp [--include-raw-secrets]    Start MCP server (JSON-RPC 2.0 over stdio for agy / Ollama)
 
@@ -1048,14 +1141,16 @@ Tier 2 — Micro-CLI (Fast One-Line Loot & Pivot Mutations):
   add identity --user U          Record user/SPN without a secret (--scope, --spn, --source)
   add secret --type T --value V  Record secret/hash/@file (--user, --auth-to, --failed-on, --leaked-from)
   add access --host IP --level L Record shell/access level (USER_SHELL, LOCAL_ADMIN, SYSTEM_ROOT, --via)
+  add vhost --name FQDN          Record virtual host / subdomain (--host IP, --port 80)
+  add finding --title T ...      Record verified finding directly without an artifact (--severity, --cwe)
   add pivot --subnet C --via IP  Record pivot route (--tool ligolo-ng, --interface, --proxy)
   add local-port --host IP ...   Record internal 127.0.0.1 listener (LOCAL_ONLY)
 
 Tier 3 — Raw Artifacts, Suggestion Queue & Finding Promotion:
-  suggest [--all]                Scan loot/evidence/transcripts & review pending flags/keys/secrets
+  suggest [--all]                Scan loot/evidence/transcripts & review pending flags/keys/secrets/shells
   accept / reject <id|--all>     Commit or dismiss queued loot suggestions without false-positive noise
-  attach <file> --target IP      Attach raw file (linpeas, winpeas, .kdbx, flag) with SHA-256 hash
-  promote <artifact> --title T   Promote artifact to VERIFIED finding (PRIVESC, AD_ABUSE) with provenance
+  attach <file> --target IP      Attach raw file (linpeas, winpeas, .kdbx, flag, loot) with SHA-256 hash
+  promote <artifact> --title T   Promote artifact to VERIFIED finding (VULN, PRIVESC, AD_ABUSE) with provenance
 
 Queries, Multi-Hop Routing, Triage & Reporting:
   doctor [--json]                Audit DB/watcher/UI health, unparsed recon files, identity_only & pivot gaps
@@ -1066,7 +1161,7 @@ Queries, Multi-Hop Routing, Triage & Reporting:
   creds [--reveal] / gaps        List identities & redacted secrets (--reveal for cleartext) and pivot gaps
   trace <target> [--hops 2]      Cycle-safe, token-budgeted subgraph around a target node
   verify / fp / oos <id>         Lock finding status at Tier 3 of the State Precedence Lattice
-  note / host <set-access|merge> Record manual observations and manage dual-homed hosts
+  note / host <set-access|merge|rm> Record manual observations and manage or prune stale hosts
   export [-o report.md]          Export Markdown report with SHA-256 provenance (--verified-only)`
 	fmt.Fprintln(a.Out, ColorizeHelpText(raw, a.useColor))
 }

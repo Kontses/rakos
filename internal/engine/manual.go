@@ -129,6 +129,11 @@ func (e *Engine) SetHostAccessLevel(ctx context.Context, hostRef string, level s
 	if err != nil {
 		return err
 	}
+	if strings.HasPrefix(hostKey, "vhost:") {
+		if mapped := e.lookupResolvedHostForVHost(ctx, hostKey); mapped != "" {
+			hostKey = mapped
+		}
+	}
 
 	tx, err := e.store.DB().BeginTx(ctx, nil)
 	if err != nil {
@@ -161,4 +166,112 @@ func (e *Engine) SetHostAccessLevel(ctx context.Context, hostRef string, level s
 		return err
 	}
 	return tx.Commit()
+}
+
+// RemoveHost διαγράφει με ασφάλεια έναν stale HOST (π.χ. παλιά IP μετά από reset μηχανήματος)
+// μαζί με τα αποκλειστικά δικά του SERVICE, ENDPOINT και FINDING nodes μέσα σε μία συναλλαγή.
+func (e *Engine) RemoveHost(ctx context.Context, hostRef string) (string, int, error) {
+	hostKey, err := e.ResolveTargetKey(ctx, hostRef)
+	if err != nil {
+		return "", 0, err
+	}
+
+	tx, err := e.store.DB().BeginTx(ctx, nil)
+	if err != nil {
+		return "", 0, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	hostID, err := resolveNodeIDTx(ctx, tx, hostKey)
+	if err != nil {
+		return "", 0, fmt.Errorf("host %q not found in database", hostRef)
+	}
+
+	var nodeType, hostLabel string
+	if err := tx.QueryRowContext(ctx, `SELECT type, label FROM nodes WHERE id = ?`, hostID).Scan(&nodeType, &hostLabel); err != nil {
+		return "", 0, err
+	}
+	if nodeType != string(model.NodeHost) {
+		return "", 0, fmt.Errorf("node %q (%s) is of type %s, not HOST", hostLabel, hostID, nodeType)
+	}
+
+	// Συλλογή των child SERVICES και ENDPOINTS που ανήκουν σε αυτόν τον HOST
+	toDelete := map[string]bool{hostID: true}
+
+	svcRows, err := tx.QueryContext(ctx, `
+		SELECT target_id FROM edges WHERE source_id = ? AND relation_type = 'EXPOSES'
+	`, hostID)
+	if err != nil {
+		return "", 0, err
+	}
+	var svcIDs []string
+	for svcRows.Next() {
+		var sid string
+		if sErr := svcRows.Scan(&sid); sErr == nil && sid != "" {
+			svcIDs = append(svcIDs, sid)
+			toDelete[sid] = true
+		}
+	}
+	svcRows.Close()
+
+	for _, sid := range svcIDs {
+		epRows, eErr := tx.QueryContext(ctx, `
+			SELECT target_id FROM edges WHERE source_id = ? AND relation_type = 'HAS_ENDPOINT'
+		`, sid)
+		if eErr == nil {
+			for epRows.Next() {
+				var epid string
+				if epRows.Scan(&epid) == nil && epid != "" {
+					toDelete[epid] = true
+				}
+			}
+			epRows.Close()
+		}
+	}
+
+	// Εύρεση FINDING nodes που κρέμονται αποκλειστικά από τους κόμβους που διαγράφονται
+	var parentIDs []string
+	for id := range toDelete {
+		parentIDs = append(parentIDs, id)
+	}
+	for _, pid := range parentIDs {
+		fRows, fErr := tx.QueryContext(ctx, `
+			SELECT target_id FROM edges WHERE source_id = ? AND relation_type = 'HAS_FINDING'
+		`, pid)
+		if fErr == nil {
+			var candFindings []string
+			for fRows.Next() {
+				var fid string
+				if fRows.Scan(&fid) == nil && fid != "" {
+					candFindings = append(candFindings, fid)
+				}
+			}
+			fRows.Close()
+			for _, fid := range candFindings {
+				var otherLinks int
+				_ = tx.QueryRowContext(ctx, `
+					SELECT COUNT(*) FROM edges WHERE target_id = ? AND relation_type = 'HAS_FINDING' AND source_id != ?
+				`, fid, pid).Scan(&otherLinks)
+				if otherLinks == 0 {
+					toDelete[fid] = true
+				}
+			}
+		}
+	}
+
+	deletedCount := 0
+	for nid := range toDelete {
+		if res, dErr := tx.ExecContext(ctx, `DELETE FROM nodes WHERE id = ?`, nid); dErr == nil {
+			if aff, _ := res.RowsAffected(); aff > 0 {
+				deletedCount += int(aff)
+			}
+		} else {
+			return "", 0, dErr
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return "", 0, err
+	}
+	return hostLabel, deletedCount, nil
 }

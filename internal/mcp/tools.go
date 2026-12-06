@@ -216,12 +216,20 @@ func (s *Server) toolDefinitions() []ToolDefinition {
 				"properties": map[string]any{
 					"action": map[string]any{
 						"type":        "string",
-						"description": "One of: add_note, set_status, set_host_access, add_pivot, add_local_port, attach_artifact, promote_artifact.",
-						"enum":        []string{"add_note", "set_status", "set_host_access", "add_pivot", "add_local_port", "attach_artifact", "promote_artifact"},
+						"description": "One of: add_note, add_finding, add_vhost, set_status, set_host_access, add_pivot, add_local_port, attach_artifact, promote_artifact, remove_host.",
+						"enum":        []string{"add_note", "add_finding", "add_vhost", "set_status", "set_host_access", "add_pivot", "add_local_port", "attach_artifact", "promote_artifact", "remove_host"},
 					},
 					"target": map[string]any{
 						"type":        "string",
 						"description": "Target IP, FQDN, node ID, or canonical_key.",
+					},
+					"vhost": map[string]any{
+						"type":        "string",
+						"description": "For add_vhost: virtual host / FQDN (e.g. s3.thetoppers.htb).",
+					},
+					"cwe": map[string]any{
+						"type":        "string",
+						"description": "Optional CWE identifier for add_finding / add_note (e.g. CWE-284).",
 					},
 					"target_id": map[string]any{
 						"type":        "string",
@@ -620,16 +628,21 @@ func (s *Server) handleRecordObservation(ctx context.Context, args map[string]an
 	defer st.Close()
 
 	switch action {
-	case "add_note":
+	case "add_note", "add_finding":
 		target := stringArg(args, "target")
 		title := stringArg(args, "title")
 		details := stringArg(args, "details")
+		cwe := stringArg(args, "cwe")
 		sev := strings.ToLower(stringArg(args, "severity"))
 		if sev == "" {
-			sev = "info"
+			if action == "add_finding" {
+				sev = "medium"
+			} else {
+				sev = "info"
+			}
 		}
 		if target == "" || title == "" {
-			return nil, fmt.Errorf("add_note requires 'target' and 'title'")
+			return nil, fmt.Errorf("%s requires 'target' and 'title'", action)
 		}
 
 		var mut model.GraphMutation
@@ -648,6 +661,9 @@ func (s *Server) handleRecordObservation(ctx context.Context, args map[string]an
 			"detector_id": "mcp-observation",
 			"severity":    sev,
 			"matched_at":  target,
+		}
+		if cwe != "" {
+			props["cwe"] = strings.ToUpper(cwe)
 		}
 		if details != "" {
 			props["description"] = details
@@ -783,6 +799,29 @@ func (s *Server) handleRecordObservation(ctx context.Context, args map[string]an
 			return nil, err
 		}
 		return map[string]any{"status": "promoted", "finding_id": findID}, nil
+
+	case "add_vhost":
+		vhName := stringArg(args, "vhost")
+		if vhName == "" {
+			vhName = stringArg(args, "title")
+		}
+		vhID, err := eng.AddVHost(ctx, engine.VHostSpec{
+			FQDN:    vhName,
+			HostRef: stringArg(args, "target"),
+			Port:    intArg(args, "port", 0, 0, 65535),
+			Notes:   stringArg(args, "details"),
+		})
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"status": "recorded", "vhost_id": vhID}, nil
+
+	case "remove_host":
+		label, pruned, err := eng.RemoveHost(ctx, stringArg(args, "target"))
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"status": "removed", "host": label, "nodes_pruned": pruned}, nil
 
 	default:
 		return nil, fmt.Errorf("unsupported action %q", action)

@@ -15,7 +15,7 @@ import (
 
 func (a *App) cmdAddDispatcher(ctx context.Context, dbPath string, args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: rakos add <identity|secret|cred|access|pivot|local-port> [options]")
+		return errors.New("usage: rakos add <identity|secret|access|vhost|finding|pivot|local-port> [options]")
 	}
 	sub := strings.ToLower(args[0])
 	rest := args[1:]
@@ -27,12 +27,16 @@ func (a *App) cmdAddDispatcher(ctx context.Context, dbPath string, args []string
 		return a.cmdAddSecret(ctx, dbPath, rest)
 	case "access", "shell":
 		return a.cmdAddAccess(ctx, dbPath, rest)
+	case "vhost", "domain":
+		return a.cmdAddVHost(ctx, dbPath, rest)
+	case "finding", "vuln":
+		return a.cmdAddFinding(ctx, dbPath, rest)
 	case "pivot", "route":
 		return a.cmdAddPivot(ctx, dbPath, rest)
 	case "local-port", "localport":
 		return a.cmdAddLocalPort(ctx, dbPath, rest)
 	default:
-		return fmt.Errorf("unknown add subcommand %q (available: identity, secret, access, pivot, local-port)", sub)
+		return fmt.Errorf("unknown add subcommand %q (available: identity, secret, access, vhost, finding, pivot, local-port)", sub)
 	}
 }
 
@@ -250,6 +254,110 @@ func (a *App) cmdAddLocalPort(ctx context.Context, dbPath string, args []string)
 		return err
 	}
 	fmt.Fprintf(a.Out, "Recorded LOCAL_ONLY service %s (%s:%d/%s on %s)\n", svcID, *bind, *port, *proto, effHost)
+	return nil
+}
+
+func (a *App) cmdAddVHost(ctx context.Context, dbPath string, args []string) error {
+	fs := flag.NewFlagSet("add vhost", flag.ContinueOnError)
+	fs.SetOutput(a.Err)
+	name := fs.String("name", "", "virtual host / FQDN (e.g. s3.thetoppers.htb)")
+	hostRef := fs.String("host", "", "target host IP or node ID (defaults to $TARGET if set)")
+	port := fs.Int("port", 0, "optional HTTP/HTTPS service port serving this VHost (e.g. 80, 443)")
+	scheme := fs.String("scheme", "", "optional scheme (http or https)")
+	note := fs.String("m", "", "analyst note")
+	if err := fs.Parse(reorderFlagsFirst(args)); err != nil {
+		return err
+	}
+
+	effName := strings.TrimSpace(*name)
+	if effName == "" && fs.NArg() > 0 {
+		effName = strings.TrimSpace(fs.Arg(0))
+	}
+	if effName == "" {
+		return errors.New("usage: rakos add vhost --name <fqdn> [--host <ip_or_$TARGET>] [--port 80]")
+	}
+
+	effHost := strings.TrimSpace(*hostRef)
+	if effHost == "" {
+		if envT := TargetOrEnv(""); envT != "" && !strings.EqualFold(envT, effName) {
+			effHost = envT
+		}
+	}
+
+	st, eng, err := openEngine(dbPath)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+
+	vhID, err := eng.AddVHost(ctx, engine.VHostSpec{
+		FQDN:    effName,
+		HostRef: effHost,
+		Port:    *port,
+		Scheme:  *scheme,
+		Notes:   *note,
+	})
+	if err != nil {
+		return err
+	}
+	if effHost != "" {
+		fmt.Fprintf(a.Out, "Recorded VHOST %s (%s -> %s)\n", vhID, effName, effHost)
+	} else {
+		fmt.Fprintf(a.Out, "Recorded VHOST %s (%s)\n", vhID, effName)
+	}
+	return nil
+}
+
+func (a *App) cmdAddFinding(ctx context.Context, dbPath string, args []string) error {
+	fs := flag.NewFlagSet("add finding", flag.ContinueOnError)
+	fs.SetOutput(a.Err)
+	target := fs.String("target", "", "target (IP, VHost, node ID, or canonical_key)")
+	hostAlias := fs.String("host", "", "alias for --target")
+	title := fs.String("title", "", "finding title (required)")
+	category := fs.String("category", "VULN", "category (VULN, PRIVESC, AD_ABUSE, MISCONFIG)")
+	severity := fs.String("severity", "medium", "severity (info, low, medium, high, critical)")
+	cwe := fs.String("cwe", "", "optional CWE identifier (e.g. CWE-284)")
+	cve := fs.String("cve", "", "optional CVE identifier (e.g. CVE-2024-1234)")
+	details := fs.String("d", "", "detailed description / reproduction steps")
+	noteAlias := fs.String("m", "", "alias for -d")
+	if err := fs.Parse(reorderFlagsFirst(args)); err != nil {
+		return err
+	}
+
+	rawTarget := strings.TrimSpace(*target)
+	if rawTarget == "" {
+		rawTarget = strings.TrimSpace(*hostAlias)
+	}
+	effTarget := TargetOrEnv(rawTarget)
+	if effTarget == "" || strings.TrimSpace(*title) == "" {
+		return errors.New("usage: rakos add finding [--host <ip_or_$TARGET>] --title \"<title>\" [--category VULN|MISCONFIG|PRIVESC|AD_ABUSE] [--severity critical] [--cwe CWE-...] [-d \"details\"]")
+	}
+
+	effDetails := strings.TrimSpace(*details)
+	if effDetails == "" {
+		effDetails = strings.TrimSpace(*noteAlias)
+	}
+
+	st, eng, err := openEngine(dbPath)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+
+	fID, targetKey, err := eng.AddFinding(ctx, engine.FindingSpec{
+		TargetRef: effTarget,
+		Title:     *title,
+		Category:  *category,
+		Severity:  *severity,
+		CWE:       *cwe,
+		CVE:       *cve,
+		Details:   effDetails,
+	})
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(a.Out, "Recorded FINDING %s [%s / %s / VERIFIED] on target %s\n",
+		fID, strings.ToUpper(*category), strings.ToUpper(*severity), targetKey)
 	return nil
 }
 

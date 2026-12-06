@@ -29,9 +29,9 @@ Named after *rakos* (a scrap/rag) and the **ragpicker** who pushes his cart coll
 
 | Tier | What It Covers | How It Works |
 | :--- | :--- | :--- |
-| **Tier 1: Auto-Ingest** | `Nmap` (`-oA`/`-oX` + fallback `.nmap`/`.gnmap`), `ffuf` (`-of json`), `Nuclei` (`-jsonl`), `NetExec` (`--log`, `--sam`/`--ntds` & scoped SQLite DB), `Impacket` (`secretsdump`), `Certipy` (`-json`), `Hashcat` (`.potfile`) | Command-driven capture (`rakos run -- <cmd>` / `rk <cmd>`), background watching (`rakos watch --daemon`), or manual `rakos ingest`. `.potfile` entries automatically upgrade matching hashes to `[CRACKED]`. |
-| **Tier 2: Micro-CLI & Multi-Hop Pivots** | Usernames, cleartext secrets, SSH keys, shells, `127.0.0.1` ports, multi-hop Ligolo/Chisel/SOCKS chains | `rakos pivot scan` (local tunnels & `ip a` / `ipconfig` dual-homed merge), `rakos route <ip>`, and fast one-liners (`rakos add identity / secret / access / pivot / local-port`). |
-| **Tier 3: Artifacts & Suggestion Queue** | LinPEAS, WinPEAS, `.kdbx`, `.env`/`wp-config`, SSH keys, CTF/HTB flags | High-confidence review queue (`rakos suggest` / `accept` / `reject`), SHA-256 attachment (`rakos attach`), and selective promotion (`rakos promote`). |
+| **Tier 1: Auto-Ingest** | `Nmap` (`-oA`/`-oX` + fallback `.nmap`/`.gnmap`), `ffuf` (`-of json`), `Gobuster` (`vhost`/`dir`/`dns`), `Nuclei` (`-jsonl`), `NetExec` (`--log`, `--sam`/`--ntds` & scoped SQLite DB), `AWS S3 / LocalStack` (`aws s3`, `s3api`, S3 XML), `Impacket` (`secretsdump`), `Certipy` (`-json`), `Hashcat` (`.potfile`) | Command-driven capture (`rakos run -- <cmd>` / `rk <cmd>`), background watching (`rakos watch --daemon`), or manual `rakos ingest`. `.potfile` entries automatically upgrade matching hashes to `[CRACKED]`. |
+| **Tier 2: Micro-CLI & Multi-Hop Pivots** | Usernames, cleartext secrets, SSH keys, shells, VHosts, direct findings, `127.0.0.1` ports, multi-hop Ligolo/Chisel/SOCKS chains | `rakos pivot scan` (local tunnels & `ip a` / `ipconfig` dual-homed merge), `rakos route <ip>`, `rakos host rm`, and fast one-liners (`rakos add identity / secret / access / vhost / finding / pivot / local-port`). |
+| **Tier 3: Artifacts & Suggestion Queue** | LinPEAS, WinPEAS, `.kdbx`, `.env`/`wp-config`, SSH keys, CTF/HTB flags, transcript shell access | High-confidence review queue (`rakos suggest` / `accept` / `reject`), SHA-256 attachment (`rakos attach`), and selective promotion (`rakos promote`). |
 
 ---
 
@@ -56,8 +56,8 @@ sudo apt update && sudo apt full-upgrade
 Download and install the latest signed release package directly from [GitHub Releases](https://github.com/Kontses/rakos/releases/latest):
 
 ```bash
-curl -fsSLO https://github.com/Kontses/rakos/releases/latest/download/rakos_1.0.0_amd64.deb
-sudo dpkg -i rakos_1.0.0_amd64.deb
+curl -fsSLO https://github.com/Kontses/rakos/releases/latest/download/rakos_1.0.1_amd64.deb
+sudo dpkg -i rakos_1.0.1_amd64.deb
 ```
 *(For ARM64 / Apple Silicon Kali VMs, replace `amd64` with `arm64`.)*
 
@@ -96,7 +96,7 @@ Once installed, configure Rakos to match how you work so you **never have to rem
   Prefix any tool with `rk` (e.g., `rk nmap -sC -sV 10.10.10.5`) to auto-inject structured output flags, stream live stdout/stderr, and synchronously ingest results on exit. If you run bare `nmap`/`ffuf`/`nuclei`/`nxc` without output flags inside an active target, Zsh prints a non-intrusive 1-line reminder.
 
 * **Full Zero-Flag Mode (`--wrap` — Transparent Auto-Capture):**
-  If you want bare `nmap`, `ffuf`, `nuclei`, and `nxc`/`netexec` commands to **automatically route through `rakos run`** whenever you are inside an active target workspace (`$RAKOS_DB` or `./engagement.db`), switch your `~/.zshrc` / `~/.bashrc` line to `--wrap`:
+  If you want bare `nmap`, `ffuf`, `gobuster`, `nuclei`, `nxc`/`netexec`, and `aws s3`/`s3api` commands to **automatically route through `rakos run`** whenever you are inside an active target workspace (`$RAKOS_DB` or `./engagement.db`), switch your `~/.zshrc` / `~/.bashrc` line to `--wrap`:
   ```bash
   command -v rakos >/dev/null 2>&1 && eval "$(rakos shell zsh --wrap)"
   ```
@@ -199,7 +199,7 @@ Run `rakos --help`, `rakos <command> --help`, or `man rakos` (on Linux) for deta
 | `rakos target <mk\|set\|list>` | Path-aware workspace creation, recursive lookup, and target listing under `~/Targets`. |
 | `rakos update [--check]` | Self-update Rakos to the latest version from GitHub. |
 | `rakos watch [dir] [--daemon\|--status\|--stop]` | Passively watch directories (foreground or detached daemon) and auto-ingest completed tool outputs. |
-| `rakos ingest <path>` | Deterministically parse and ingest a file or directory recursively (`nmap`, `ffuf`, `nuclei`, `nxc`, `secretsdump`, `certipy`, `potfile`). |
+| `rakos ingest <path>` | Deterministically parse and ingest a file or directory recursively (`nmap`, `ffuf`, `gobuster`, `nuclei`, `nxc`, `s3`, `secretsdump`, `certipy`, `potfile`). |
 | `rakos import-nxc <db> [--subnet C]` | Read-only scoped import from a NetExec SQLite database. |
 | `rakos doctor [--json]` | Audit DB/watcher/UI health, unparsed `recon/` files, `identity_only` gaps, and `nmap` setcap/proxychains pitfalls. |
 | `rakos pivot scan` / `route <ip>` | Discover local tunnels/SOCKS or dual-homed NICs (`--from-file --apply`) and print multi-hop `proxychains`/`nmap` commands. |
@@ -207,7 +207,8 @@ Run `rakos --help`, `rakos <command> --help`, or `man rakos` (on Linux) for deta
 | `rakos creds [--reveal]` / `findings` / `gaps` | Redacted-by-default credentials (`--reveal` for cleartext), categorized findings, and pivot opportunities. |
 | `rakos suggest` / `accept` / `reject` | Review queue for auto-extracted flags, SSH keys, `.kdbx` vaults, `net use`, and config secrets without false-positive commits. |
 | `rakos trace [target]` | Cycle-safe, priority-scored subgraph around a target host or node. |
-| `rakos add <identity\|secret\|access\|pivot\|local-port>` | Fast manual entry for users, secrets, shells, internal ports, and tunnels. |
+| `rakos add <identity\|secret\|access\|vhost\|finding\|pivot\|local-port>` | Fast manual entry for users, secrets, shells, virtual hosts, findings, internal ports, and tunnels. |
+| `rakos host <set-access\|merge\|rm>` | Update host shell level, merge dual-homed NICs, or prune stale lab IPs. |
 | `rakos attach <file>` / `promote <art>` | Attach raw artifacts with SHA-256 and promote confirmed vectors into findings. |
 | `rakos verify` / `fp` / `oos <id>` | Lock a finding as `VERIFIED`, `FALSE_POSITIVE`, or `OUT_OF_SCOPE`. |
 | `rakos ui [--port 8484] [--open]` | Offline 60fps Graph UI (Multi-Hop Topology, Blast Radius, Attack Path, `● Live` Auto-Sync, 1-Click Triage & PNG export). |

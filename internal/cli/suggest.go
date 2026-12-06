@@ -19,6 +19,7 @@ import (
 
 	"github.com/Kontses/rakos/internal/canon"
 	"github.com/Kontses/rakos/internal/engine"
+	"github.com/Kontses/rakos/internal/ingest"
 	"github.com/Kontses/rakos/internal/model"
 )
 
@@ -31,20 +32,21 @@ const (
 	SuggestionRejected SuggestionStatus = "REJECTED"
 )
 
-// LootSuggestion περιγράφει ένα high-confidence εύρημα (flag, SSH private key, config password, .kdbx)
+// LootSuggestion περιγράφει ένα high-confidence εύρημα (flag, SSH private key, config password, .kdbx, shell access)
 // που εξήχθη αυτόματα χωρίς auto-commit, περιμένοντας `rakos accept` ή `rakos reject`.
 type LootSuggestion struct {
-	ID         string           `json:"id"`
-	Kind       string           `json:"kind"` // "flag", "ssh_key", "secret", "artifact"
-	Status     SuggestionStatus `json:"status"`
-	SourceFile string           `json:"source_file"`
-	TargetHint string           `json:"target_hint,omitempty"`
-	Username   string           `json:"username,omitempty"`
-	Scope      string           `json:"scope,omitempty"`
-	SecretType string           `json:"secret_type,omitempty"`
-	RawValue   string           `json:"raw_value,omitempty"`
-	Preview    string           `json:"preview"`
-	CreatedAt  string           `json:"created_at"`
+	ID          string           `json:"id"`
+	Kind        string           `json:"kind"` // "flag", "ssh_key", "secret", "artifact", "access"
+	Status      SuggestionStatus `json:"status"`
+	SourceFile  string           `json:"source_file"`
+	TargetHint  string           `json:"target_hint,omitempty"`
+	Username    string           `json:"username,omitempty"`
+	Scope       string           `json:"scope,omitempty"`
+	AccessLevel string           `json:"access_level,omitempty"`
+	SecretType  string           `json:"secret_type,omitempty"`
+	RawValue    string           `json:"raw_value,omitempty"`
+	Preview     string           `json:"preview"`
+	CreatedAt   string           `json:"created_at"`
 }
 
 var (
@@ -60,6 +62,11 @@ var (
 	wpConfigPassRegex  = regexp.MustCompile(`define\(\s*['"]DB_PASSWORD['"]\s*,\s*['"]([^'"]{3,120})['"]\s*\)`)
 	wpConfigUserRegex  = regexp.MustCompile(`define\(\s*['"]DB_USER['"]\s*,\s*['"]([^'"]{1,80})['"]\s*\)`)
 	netUseCredRegex    = regexp.MustCompile(`(?i)\bnet\s+use\s+\\\\(\d{1,3}(?:\.\d{1,3}){3}|\S+)\\\S+\s+(\S+)\s+/u(?:ser)?:([^\s/]+)`)
+
+	// Ανίχνευση ενεργού shell (`id` σε Linux ή `whoami` -> NT AUTHORITY\SYSTEM σε Windows) μέσα σε command transcripts
+	unixIDLineRegex    = regexp.MustCompile(`(?m)^uid=(\d+)\(([^)\r\n]{1,64})\)\s+gid=\d+\([^)\r\n]{1,64}\)`)
+	winSystemLineRegex = regexp.MustCompile(`(?im)^\s*nt authority\\system\s*$`)
+	transcriptHostURL  = regexp.MustCompile(`https?://([a-zA-Z0-9._-]+)(?::\d+)?`)
 )
 
 func suggestionsFilePath(dbPath string) string {
@@ -214,9 +221,20 @@ func ScanAndEnqueueWorkspaceSuggestions(dbPath string, extraPaths ...string) (in
 		if rErr != nil {
 			continue
 		}
-		text := string(rawBytes)
+		cmdLine, bodyBytes := ingest.StripTranscriptHeader(rawBytes)
+		text := string(bodyBytes)
+		lowerCmd := strings.ToLower(cmdLine)
+		lowerText := strings.ToLower(text)
+		isTranscript := strings.HasPrefix(baseLower, "cmd_") || cmdLine != ""
 
-		// 2. Flags: HTB{...} / THM{...} ή 32-hex σε αρχεία user.txt / root.txt / flag.txt / proof.txt / local.txt
+		effectiveFileTarget := defaultTarget
+		if isTranscript && cmdLine != "" {
+			if um := transcriptHostURL.FindStringSubmatch(cmdLine); um != nil && strings.TrimSpace(um[1]) != "" {
+				effectiveFileTarget = strings.TrimSpace(um[1])
+			}
+		}
+
+		// 2. Flags: HTB{...} / THM{...} ή 32-hex σε αρχεία user.txt / root.txt / flag.txt ή σε command transcripts
 		for _, m := range ctfBraceFlagRegex.FindAllStringSubmatch(text, 5) {
 			flagVal := strings.TrimSpace(m[1])
 			id := canon.DeterministicID("sug", "flag:"+flagVal)
@@ -224,7 +242,7 @@ func ScanAndEnqueueWorkspaceSuggestions(dbPath string, extraPaths ...string) (in
 				ID:         id,
 				Kind:       "flag",
 				SourceFile: slashPath,
-				TargetHint: defaultTarget,
+				TargetHint: effectiveFileTarget,
 				RawValue:   flagVal,
 				Preview:    fmt.Sprintf("Flag token in %s (%s)", filepath.Base(fPath), maskFlagPreview(flagVal)),
 			})
@@ -232,11 +250,19 @@ func ScanAndEnqueueWorkspaceSuggestions(dbPath string, extraPaths ...string) (in
 
 		isFlagFilename := baseLower == "user.txt" || baseLower == "root.txt" || baseLower == "flag.txt" ||
 			baseLower == "proof.txt" || baseLower == "local.txt" || strings.Contains(baseLower, "flag")
-		if isFlagFilename || strings.Contains(strings.ToLower(text), "flag.txt") || strings.Contains(strings.ToLower(text), "user.txt") || strings.Contains(strings.ToLower(text), "root.txt") {
+		hasFlagContext := isFlagFilename ||
+			strings.Contains(lowerText, "flag.txt") || strings.Contains(lowerText, "user.txt") || strings.Contains(lowerText, "root.txt") ||
+			strings.Contains(lowerCmd, "flag") || strings.Contains(lowerCmd, "user.txt") || strings.Contains(lowerCmd, "root.txt") ||
+			strings.Contains(lowerCmd, "proof.txt") || strings.Contains(lowerCmd, "local.txt") ||
+			(isTranscript && countNonEmptyLines(text) <= 4)
+
+		if hasFlagContext {
 			for _, m := range hex32Standalone.FindAllStringSubmatch(text, 4) {
 				hexFlag := strings.ToLower(strings.TrimSpace(m[1]))
-				// Εξαίρεση του κενού NTLM hash ώστε να μη μπερδεύεται ποτέ με flag
-				if hexFlag == "31d6cfe0d16ae931b73c59d7e0c089c0" || hexFlag == "aad3b435b51404eeaad3b435b51404ee" {
+				// Εξαίρεση κενών NTLM/LM hashes και κενού MD5 ώστε να μη μπερδεύονται ποτέ με flag
+				if hexFlag == "31d6cfe0d16ae931b73c59d7e0c089c0" ||
+					hexFlag == "aad3b435b51404eeaad3b435b51404ee" ||
+					hexFlag == "d41d8cd98f00b204e9800998ecf8427e" {
 					continue
 				}
 				id := canon.DeterministicID("sug", "flag32:"+hexFlag)
@@ -244,9 +270,44 @@ func ScanAndEnqueueWorkspaceSuggestions(dbPath string, extraPaths ...string) (in
 					ID:         id,
 					Kind:       "flag",
 					SourceFile: slashPath,
-					TargetHint: defaultTarget,
+					TargetHint: effectiveFileTarget,
 					RawValue:   hexFlag,
 					Preview:    fmt.Sprintf("32-hex Flag (%s) in %s", maskFlagPreview(hexFlag), filepath.Base(fPath)),
+				})
+			}
+		}
+
+		// 2b. Ανίχνευση ενεργού shell / RCE (`uid=33(www-data)` ή `NT AUTHORITY\SYSTEM`) αποκλειστικά σε command transcripts
+		// ώστε να μην υπάρχουν false positives από κατεβασμένα exploit scripts.
+		if isTranscript && !isLocalHostIdentityCmd(cmdLine) {
+			if im := unixIDLineRegex.FindStringSubmatch(text); im != nil {
+				uidStr, uname := im[1], strings.TrimSpace(im[2])
+				lvl := "USER_SHELL"
+				if uidStr == "0" {
+					lvl = "SYSTEM_ROOT"
+				}
+				id := canon.DeterministicID("sug", fmt.Sprintf("access:%s:%s:%s", effectiveFileTarget, lvl, uname))
+				addSuggestion(LootSuggestion{
+					ID:          id,
+					Kind:        "access",
+					SourceFile:  slashPath,
+					TargetHint:  effectiveFileTarget,
+					Scope:       "local",
+					Username:    uname,
+					AccessLevel: lvl,
+					Preview:     fmt.Sprintf("Shell access detected: %s as %s (uid=%s) in %s", lvl, uname, uidStr, filepath.Base(fPath)),
+				})
+			} else if winSystemLineRegex.MatchString(text) {
+				id := canon.DeterministicID("sug", fmt.Sprintf("access:%s:SYSTEM_ROOT:system", effectiveFileTarget))
+				addSuggestion(LootSuggestion{
+					ID:          id,
+					Kind:        "access",
+					SourceFile:  slashPath,
+					TargetHint:  effectiveFileTarget,
+					Scope:       "NT AUTHORITY",
+					Username:    "SYSTEM",
+					AccessLevel: "SYSTEM_ROOT",
+					Preview:     fmt.Sprintf("Shell access detected: SYSTEM_ROOT (NT AUTHORITY\\SYSTEM) in %s", filepath.Base(fPath)),
 				})
 			}
 		}
@@ -344,6 +405,22 @@ func maskFlagPreview(f string) string {
 		return "[REDACTED]"
 	}
 	return f[:6] + "..." + f[len(f)-4:]
+}
+
+func countNonEmptyLines(s string) int {
+	cnt := 0
+	for _, line := range strings.Split(s, "\n") {
+		if strings.TrimSpace(line) != "" {
+			cnt++
+		}
+	}
+	return cnt
+}
+
+// isLocalHostIdentityCmd αποτρέπει την καταγραφή του τοπικού χρήστη του Kali αν κάποιος έτρεξε κατά λάθος `rk id` τοπικά.
+func isLocalHostIdentityCmd(cmdLine string) bool {
+	trimmed := strings.TrimSpace(cmdLine)
+	return trimmed == "id" || trimmed == "whoami"
 }
 
 func (a *App) cmdSuggest(dbPath string, args []string) error {
@@ -536,6 +613,23 @@ func commitAcceptedSuggestion(
 		})
 		return err
 
+	case "access":
+		if effTarget == "" {
+			return errors.New("target is required to record shell access (pass --target <ip> or set $TARGET)")
+		}
+		lvl := s.AccessLevel
+		if lvl == "" {
+			lvl = "USER_SHELL"
+		}
+		return eng.AddAccess(ctx, engine.AccessSpec{
+			HostRef:  effTarget,
+			Level:    lvl,
+			Via:      "shell",
+			Scope:    defaultScope(s.Scope),
+			Username: s.Username,
+			Notes:    "Accepted from suggestion queue (" + s.ID + " — " + s.SourceFile + ")",
+		})
+
 	case "flag":
 		if effTarget == "" {
 			return errors.New("target is required to record a captured flag (pass --target <ip> or set $TARGET)")
@@ -561,7 +655,21 @@ func commitAcceptedSuggestion(
 			})
 			return err
 		}
-		return nil
+		_, _, err := eng.AddFinding(ctx, engine.FindingSpec{
+			TargetRef: effTarget,
+			Title:     title,
+			Category:  string(model.CategoryPrivEsc),
+			Severity:  "info",
+			Details:   fmt.Sprintf("Flag proof %s captured from %s", maskFlagPreview(s.RawValue), s.SourceFile),
+		})
+		return err
 	}
 	return fmt.Errorf("unknown suggestion kind %q", s.Kind)
+}
+
+func defaultScope(s string) string {
+	if strings.TrimSpace(s) == "" {
+		return "local"
+	}
+	return s
 }

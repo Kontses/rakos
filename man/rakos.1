@@ -1,4 +1,4 @@
-.TH RAKOS 1 "December 2026" "Rakos v1.0.0" "User Commands"
+.TH RAKOS 1 "December 2026" "Rakos v1.0.1" "User Commands"
 .SH NAME
 rakos \- local-first graph state and context engine for penetration testing
 .SH SYNOPSIS
@@ -13,10 +13,10 @@ It passively ingests structured tool outputs into a portable SQLite WAL database
 .SH METHODOLOGY (3-TIER INGESTION)
 .TP
 .B Tier 1 (Auto-Ingest)
-Deterministic parsers for Nmap XML (\fB\-oA\fR / \fB\-oX\fR), ffuf JSON (\fB\-of json\fR), Nuclei JSONL (\fB\-jsonl\fR), NetExec logs & scoped SQLite databases, Certipy ADCS JSON, and Hashcat/John potfiles (automatic O(1) hash-to-cleartext upgrade).
+Deterministic parsers for Nmap XML (\fB\-oA\fR / \fB\-oX\fR) and text/gnmap, ffuf JSON (\fB\-of json\fR), Gobuster (\fBvhost\fR/\fBdir\fR/\fBdns\fR), Nuclei JSONL (\fB\-jsonl\fR), NetExec logs & scoped SQLite databases, AWS S3 / S3API / S3 XML / LocalStack, Impacket secretsdump, Certipy ADCS JSON, and Hashcat/John potfiles (automatic O(1) hash-to-cleartext upgrade).
 .TP
 .B Tier 2 (Micro-CLI)
-Fast one-line commands (\fBrakos add\fR) for identities, secrets, shell access levels, internal 127.0.0.1 ports, and Ligolo/Chisel/SOCKS pivot routes.
+Fast one-line commands (\fBrakos add\fR) for identities, secrets, shell access levels, virtual hosts (\fBvhost\fR), verified findings (\fBfinding\fR), internal 127.0.0.1 ports, and Ligolo/Chisel/SOCKS pivot routes, plus \fBrakos host rm\fR for pruning stale hosts.
 .TP
 .B Tier 3 (Raw Artifacts & Promotion)
 Attach raw files such as LinPEAS, WinPEAS, configs, or flags with SHA-256 provenance (\fBrakos attach\fR) and promote confirmed vectors into verified findings (\fBrakos promote\fR).
@@ -67,8 +67,8 @@ Inspect graph statistics, host inventory, multi-hop pivot tunnels, categorized f
 .B trace [\fItarget\fR] [\-\-hops \fI2\fR] [\-\-max\-nodes \fI40\fR]
 Extract a cycle-safe, priority-scored subgraph around a target host, VHost, or node ID.
 .TP
-.B add <identity|secret|access|pivot|local\-port> [\fIflags\fR]
-Record manual discoveries, shell sessions, internal ports, or subnet pivot routes.
+.B add <identity|secret|access|vhost|finding|pivot|local\-port> [\fIflags\fR]
+Record manual discoveries, virtual hosts, findings, shell sessions, internal ports, or subnet pivot routes.
 .TP
 .B attach \fIfile\fR [\-\-target \fIIP\fR] [\-\-kind \fItype\fR]
 Attach a raw artifact file to a target node with SHA-256 evidence tracking.

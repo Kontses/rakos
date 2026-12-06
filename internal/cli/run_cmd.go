@@ -182,6 +182,18 @@ func BuildRunPlan(cmdArgv []string, outDir string, noInject, dryRun bool, now ti
 			plan.FinalArgv = append(plan.FinalArgv, inj...)
 			plan.CertipyPrefix = prefix
 		}
+
+	case "gobuster":
+		if outFile, hasOut := inspectGobusterFlags(toolArgs); hasOut && outFile != "" {
+			plan.ExpectedFiles = append(plan.ExpectedFiles, outFile)
+			return plan
+		} else if !noInject && !hasOut && isGobusterSubcommand(toolArgs) {
+			gbOut := filepath.Join(outDir, fmt.Sprintf("gobuster_%s.txt", ts))
+			inj := []string{"-o", gbOut}
+			plan.InjectedArgs = inj
+			plan.FinalArgv = append(plan.FinalArgv, inj...)
+			plan.ExpectedFiles = append(plan.ExpectedFiles, gbOut)
+		}
 	}
 
 	return plan
@@ -374,6 +386,36 @@ func hasCertipyOutputFlag(args []string) bool {
 	return false
 }
 
+func isGobusterSubcommand(args []string) bool {
+	for _, a := range args {
+		if strings.HasPrefix(a, "-") {
+			continue
+		}
+		switch strings.ToLower(a) {
+		case "dir", "vhost", "dns":
+			return true
+		default:
+			return false
+		}
+	}
+	return false
+}
+
+func inspectGobusterFlags(args []string) (outFile string, hasOut bool) {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case (a == "-o" || a == "--output") && i+1 < len(args):
+			return args[i+1], true
+		case strings.HasPrefix(a, "-o="):
+			return strings.TrimPrefix(a, "-o="), true
+		case strings.HasPrefix(a, "--output="):
+			return strings.TrimPrefix(a, "--output="), true
+		}
+	}
+	return "", false
+}
+
 // resolveReconOutDir εντοπίζει τον φάκελο recon/ δίπλα στο engagement.db (ή τον δημιουργεί).
 func resolveReconOutDir(dbPath, explicitOutDir string) string {
 	if strings.TrimSpace(explicitOutDir) != "" {
@@ -409,13 +451,20 @@ func (a *App) cmdRun(ctx context.Context, dbPath string, args []string) error {
 		fmt.Fprintf(a.Err, "[rakos] auto-capturing [%s] -> %s\n", plan.PrimaryTool, strings.Join(plan.InjectedArgs, " "))
 	}
 
-	// Δημιουργία transcript αρχείου για stdout/stderr tee ώστε τίποτα να μη χάνεται μόνο στο τερματικό
+	// Δημιουργία transcript αρχείου για stdout/stderr tee ώστε τίποτα να μη χάνεται μόνο στο τερματικό.
+	// Στην 1η γραμμή αποθηκεύεται το `# rakos-cmd:` header (μόνο στο αρχείο, όχι στην οθόνη) ώστε οι parsers
+	// (π.χ. S3/AWS, gobuster, suggest) να γνωρίζουν το ακριβές command-line context.
 	safeTool := sanitizeFilenameToken(plan.PrimaryTool)
 	if safeTool == "" {
 		safeTool = "cmd"
 	}
+	fullCmdStr := formatShellCommand(plan.FinalArgv)
+	headerBytes := []byte(ingest.TranscriptCmdHeaderPrefix + fullCmdStr + "\n")
 	transcriptPath := filepath.Join(outDir, fmt.Sprintf("cmd_%s_%s.log", safeTool, now.Format("20060102_150405")))
 	transcriptFile, tErr := os.OpenFile(transcriptPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if tErr == nil {
+		_, _ = transcriptFile.Write(headerBytes)
+	}
 
 	cmd := exec.CommandContext(ctx, plan.FinalArgv[0], plan.FinalArgv[1:]...)
 	if a.In != nil {
@@ -438,8 +487,8 @@ func (a *App) cmdRun(ctx context.Context, dbPath string, args []string) error {
 
 	if tErr == nil {
 		_ = transcriptFile.Close()
-		// Αν το transcript έμεινε εντελώς κενό (0 bytes), το καθαρίζουμε για να μη γεμίζει το recon/
-		if st, sErr := os.Stat(transcriptPath); sErr == nil && st.Size() == 0 {
+		// Αν το transcript δεν κατέγραψε καθόλου έξοδο πέρα από το header, το αφαιρούμε για να μη γεμίζει το recon/
+		if st, sErr := os.Stat(transcriptPath); sErr == nil && st.Size() <= int64(len(headerBytes)) {
 			_ = os.Remove(transcriptPath)
 			transcriptPath = ""
 		}
@@ -495,8 +544,12 @@ func (a *App) cmdRun(ctx context.Context, dbPath string, args []string) error {
 		defer st.Close()
 		router := ingest.NewRouter(eng)
 		for _, cand := range files {
-			rep, ingErr := router.IngestFile(ctx, cand)
+			rep, ingErr := router.IngestFileWithCommand(ctx, cand, fullCmdStr)
 			if ingErr == nil {
+				if rep.Result.EmptyScanWarning != "" {
+					fmt.Fprintf(a.Err, "[rakos] ! warning [%s] %s: %s\n", rep.Format, rep.FilePath, rep.Result.EmptyScanWarning)
+					continue
+				}
 				ingestedPaths = append(ingestedPaths, rep.FilePath)
 				totalNodes += rep.Result.NodesTouched
 				totalEdges += rep.Result.EdgesTouched
