@@ -35,10 +35,10 @@ Named after *rakos* (a scrap/rag) and the **ragpicker** who pushes his cart coll
 
 ---
 
-## Installation
+## Installation & Upgrading
 
 ### Option 1: Official Signed APT Repository — Kali Linux / Debian / Ubuntu *(Recommended)*
-Install Rakos (`amd64` & `arm64`) — including `/usr/bin/rakos`, `man rakos`, the Kali Menu launcher, and automatic `mktarget` / `settarget` shell hooks — and receive seamless updates via `sudo apt upgrade`:
+Install Rakos (`amd64` & `arm64`) — including `/usr/bin/rakos`, `man rakos`, the Kali Menu launcher, and automatic shell hooks — with seamless system-wide updates via `apt full-upgrade`:
 
 ```bash
 curl -fsSL https://kontses.github.io/rakos/rakos-archive-keyring.gpg | sudo tee /usr/share/keyrings/rakos-archive-keyring.gpg >/dev/null
@@ -47,22 +47,110 @@ sudo apt update
 sudo apt install rakos
 ```
 
-### Option 2: Build from Source (Pure Go `CGO_ENABLED=0`)
-All dependencies are fetched and compiled into a single static binary automatically without requiring `gcc` or external SQLite libraries:
+*Upgrade anytime via APT:*
+```bash
+sudo apt update && sudo apt full-upgrade
+```
+
+### Option 2: Direct `.deb` Package (GitHub Releases — Zero Repo Setup)
+Download and install the latest signed release package directly from [GitHub Releases](https://github.com/Kontses/rakos/releases/latest):
+
+```bash
+curl -fsSLO https://github.com/Kontses/rakos/releases/latest/download/rakos_1.0.0_amd64.deb
+sudo dpkg -i rakos_1.0.0_amd64.deb
+```
+*(For ARM64 / Apple Silicon Kali VMs, replace `amd64` with `arm64`.)*
+
+### Option 3: Build from Source (Pure Go `CGO_ENABLED=0`)
+All dependencies are fetched and compiled into a single static binary automatically without requiring `gcc` or external SQLite libraries. Uses atomic `install + mv` replacement so upgrading never fails while `rakos` is running:
 
 ```bash
 git clone https://github.com/Kontses/rakos.git
 cd rakos
 chmod +x scripts/install.sh && ./scripts/install.sh
 ```
-*(You can also build a local `.deb` package directly with `./scripts/build-deb.sh 1.0.0 amd64` — see [docs/APT_MAINTAINER_GUIDE.md](docs/APT_MAINTAINER_GUIDE.md).)*
+*Upgrade anytime from any directory:* `rakos update` *(from `main`)* or `rakos update --release` *(prebuilt SHA-256 verified binary)*.
 
-### Option 3: Windows 11 (PowerShell)
+### Option 4: Windows 11 (PowerShell)
 ```powershell
 git clone https://github.com/Kontses/rakos.git
 cd rakos
 powershell -ExecutionPolicy Bypass -File .\scripts\install.ps1
 ```
+*(Or download `rakos-windows-amd64.exe` directly from [GitHub Releases](https://github.com/Kontses/rakos/releases/latest).)*
+
+---
+
+## Post-Install Setup & Configuration
+
+Once installed, configure Rakos to match how you work so you **never have to remember tool output flags (`-oX`, `-of json`, `--log`)** during a live session:
+
+### 1. Shell Integration & Automatic Tool Capture (`~/.zshrc` / `~/.bashrc` / `$PROFILE`)
+`scripts/install.sh` and the `.deb` package automatically enable the base shell hook (`mktarget`, `settarget`, `lstargets`, `cltarget`, and `rk`).
+
+* **Standard Mode (Default — `rk` prefix + missing-flag hints):**
+  ```bash
+  # Added automatically to ~/.zshrc (or ~/.bashrc):
+  command -v rakos >/dev/null 2>&1 && eval "$(rakos shell zsh)"
+  ```
+  Prefix any tool with `rk` (e.g., `rk nmap -sC -sV 10.10.10.5`) to auto-inject structured output flags, stream live stdout/stderr, and synchronously ingest results on exit. If you run bare `nmap`/`ffuf`/`nuclei`/`nxc` without output flags inside an active target, Zsh prints a non-intrusive 1-line reminder.
+
+* **Full Zero-Flag Mode (`--wrap` — Transparent Auto-Capture):**
+  If you want bare `nmap`, `ffuf`, `nuclei`, and `nxc`/`netexec` commands to **automatically route through `rakos run`** whenever you are inside an active target workspace (`$RAKOS_DB` or `./engagement.db`), switch your `~/.zshrc` / `~/.bashrc` line to `--wrap`:
+  ```bash
+  command -v rakos >/dev/null 2>&1 && eval "$(rakos shell zsh --wrap)"
+  ```
+  *(PowerShell equivalent in `$PROFILE`: `Invoke-Expression (& rakos shell powershell --wrap)`)*
+
+* **Optional Environment Variables:**
+  ```bash
+  export RAKOS_TARGETS_DIR="$HOME/Targets"   # Custom root folder for mktarget / settarget
+  export RAKOS_NO_HINTS=1                    # Disable Zsh preexec missing-flag hints
+  ```
+
+### 2. Persistent Background Watcher & Live Graph UI
+Instead of keeping a foreground terminal tab open, run the watcher as a detached background daemon (survives terminal closures via `setsid`):
+```bash
+rakos watch --daemon          # Start detached watcher (.rakos/watch.pid & .rakos/watch.log)
+rakos watch --status          # Check daemon health and recent ingested files
+rakos watch --stop            # Stop background watcher
+rakos ui --open               # Open offline 60fps Graph UI on http://127.0.0.1:8484 (with ● Live Auto-Sync)
+```
+
+### 3. Multi-Hop Pivots & Proxychains Setup
+* **Health & `nmap` Capability Check:** On Kali Linux, `/usr/bin/nmap` often carries `cap_net_raw` capabilities which cause `proxychains` (`LD_PRELOAD`) to fail silently. Run `rakos doctor` at the start of an assessment — it automatically detects this and `rakos route <ip>` generates ready-to-run `proxychains4 -q nmap --unprivileged -sT -Pn <ip>` commands.
+* **Dual-Homed Host Discovery:** Save `ip a` / `ip -br a` (Linux) or `ipconfig` (Windows) output from any compromised pivot host and run:
+  ```bash
+  rakos pivot scan --from-file loot/pivot_ip.txt --via 10.10.10.5 --tool chisel --proxy socks5://127.0.0.1:1080 --apply
+  rakos route 10.200.50.10
+  ```
+
+### 4. AI Agent (`MCP`) Setup (Antigravity `agy`, Claude Code, Cursor, OpenCode)
+Rakos exposes a local stdio MCP server with `[REDACTED]` secret protection enabled by default:
+* **Antigravity (`agy`) / Claude Code / Cursor (`mcp_config.json` or `.mcp.json`):**
+  ```json
+  {
+    "mcpServers": {
+      "rakos": {
+        "command": "rakos",
+        "args": ["mcp"]
+      }
+    }
+  }
+  ```
+* **OpenCode (`opencode.json`):**
+  ```json
+  {
+    "mcp": {
+      "rakos": {
+        "type": "local",
+        "command": ["rakos", "mcp"],
+        "enabled": true
+      }
+    }
+  }
+  ```
+*(Pass `["mcp", "--include-raw-secrets"]` **only** when connected to a 100% local offline LLM such as Ollama.)*
 
 ---
 
@@ -96,12 +184,6 @@ rakos export -o report.md
 ```
 
 > **Dynamic Path Resolution:** Rakos never locks you into fixed folder names — `~/Targets` (or `$RAKOS_TARGETS_DIR`) is the only root, and you freely organize subdirectories however you prefer (`mktarget Category/Subfolder/Target` or after `cd`).
->
-> **1-Command Upgrade:** Update via `sudo apt update && sudo apt upgrade` (APT installs) or `rakos update` (from anywhere).
->
-> **AI Agent Integration (`MCP` — Agy, Claude Code, OpenCode, Cursor):**
-> - *Agy / Claude / Cursor (`mcp_config.json` / `.mcp.json`):* `{"mcpServers": {"rakos": {"command": "rakos", "args": ["mcp"]}}}`
-> - *OpenCode (`opencode.json`):* `{"mcp": {"rakos": {"type": "local", "command": ["rakos", "mcp"], "enabled": true}}}`
 
 ---
 
@@ -167,6 +249,33 @@ If you install, fine-tune, or contribute to **Rakos** via Git on Kali Linux, fol
    git rebase origin/main
    ./scripts/install.sh
    ```
-5. **Contributing & Release Tagging:** Keep all code, comments, and docs in **English**, and verify `gofmt`, `go vet ./...`, and `go test ./...` pass before opening a Pull Request. Maintainers publish signed APT `.deb` releases via semver tags (`git tag v1.0.0 && git push origin v1.0.0` — see [docs/APT_MAINTAINER_GUIDE.md](docs/APT_MAINTAINER_GUIDE.md)).
+5. **Contributing & Release Tagging:** Keep all code, comments, and docs in **English**, and verify `gofmt`, `go vet ./...`, and `go test ./...` pass before opening a Pull Request. Maintainers publish signed APT `.deb` releases via semver tags (`git tag v1.0.0 && git push origin v1.0.0`).
+
+<details>
+<summary><strong>Maintainer / Self-Hosted Fork Setup: Publishing the Signed APT Repository on GitHub Pages</strong></summary>
+
+If you fork Rakos (or maintain the upstream repo) and want GitHub Actions (`.github/workflows/ci-release.yml`) to publish your own cryptographically signed APT repository via GitHub Pages:
+
+1. **Generate an Ed25519 GPG Signing Key:**
+   ```bash
+   gpg --batch --gen-key <<'EOF'
+   %no-protection
+   Key-Type: eddsa
+   Key-Curve: ed25519
+   Subkey-Type: eddsa
+   Subkey-Curve: ed25519
+   Name-Real: Rakos Package Signing Key
+   Name-Email: maintainer@example.com
+   Expire-Date: 0
+   %commit
+   EOF
+   gpg --armor --export-secret-keys "Rakos Package Signing Key"
+   ```
+2. **Add the Repository Secret:** In your GitHub repository, navigate to **Settings &rarr; Secrets and variables &rarr; Actions &rarr; New repository secret**, set Name to `GPG_PRIVATE_KEY`, and paste the exported PGP private key block.
+3. **Trigger Initial Publish & Enable GitHub Pages:**
+   * Go to **Actions &rarr; CI, Debian Packaging & Signed APT Repo &rarr; Run workflow** (or push a `v*` tag) so CI builds the `.deb` packages, signs `InRelease` / `Release.gpg`, and creates the `gh-pages` branch.
+   * Open **Settings &rarr; Pages**, set **Source** to **Deploy from a branch**, select **`gh-pages`** and **`/ (root)`**, and click **Save**.
+   * You can also build local `.deb` packages offline anytime with `./scripts/build-deb.sh 1.0.0 amd64` (see [docs/APT_MAINTAINER_GUIDE.md](docs/APT_MAINTAINER_GUIDE.md)).
+</details>
 
 See [DESIGN.md](DESIGN.md) for architecture invariants and database schema specifications.
