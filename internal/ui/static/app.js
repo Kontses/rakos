@@ -1,4 +1,4 @@
-// Rakos Offline Graph Explorer — Query-First Layered SVG DAG, Per-Node Dragging & Inspector
+// Rakos Offline Graph Explorer — Smooth 60fps SVG DAG, Fluid Camera, Edge Flow & Slide-In Inspector
 (function () {
   "use strict";
 
@@ -11,17 +11,26 @@
     currentLens: "",
     currentGraph: null,
     selectedNodeId: null,
+    hoveredNodeId: null,
     posById: new Map(),
     customPositions: new Map(),
+    edgeRefs: [],
     edgesGroupEl: null,
     panX: 60,
     panY: 60,
     scale: 1,
-    // Canvas panning (when dragging empty background)
+    // Ομαλή κίνηση κάμερας (tween & wheel zoom damping)
+    camAnimFrame: null,
+    wheelAnimFrame: null,
+    wheelTargetPanX: 60,
+    wheelTargetPanY: 60,
+    wheelTargetScale: 1,
+    layoutAnimFrame: null,
+    // Μετακίνηση καμβά (όταν σέρνουμε κενό φόντο)
     isPanningCanvas: false,
     panStartX: 0,
     panStartY: 0,
-    // Independent per-node dragging (when grabbing a node)
+    // Ανεξάρτητο dragging μεμονωμένου κόμβου
     draggingNodeId: null,
     nodeStartMouseX: 0,
     nodeStartMouseY: 0,
@@ -54,6 +63,76 @@
   const inspBody = document.getElementById("inspBody");
   const toastEl = document.getElementById("toast");
 
+  function prefersReducedMotion() {
+    return window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  }
+
+  function easeOutCubic(t) {
+    return 1 - Math.pow(1 - t, 3);
+  }
+
+  function cancelCameraAnimations() {
+    if (state.camAnimFrame) {
+      cancelAnimationFrame(state.camAnimFrame);
+      state.camAnimFrame = null;
+    }
+    if (state.wheelAnimFrame) {
+      cancelAnimationFrame(state.wheelAnimFrame);
+      state.wheelAnimFrame = null;
+    }
+  }
+
+  // Ομαλή μετάβαση κάμερας (pan + scale) στα 60fps
+  function animateViewportTo(targetPanX, targetPanY, targetScale, durationMs = 360) {
+    cancelCameraAnimations();
+    if (prefersReducedMotion() || durationMs <= 0) {
+      state.panX = targetPanX;
+      state.panY = targetPanY;
+      state.scale = targetScale;
+      applyTransform();
+      return;
+    }
+
+    const startPanX = state.panX;
+    const startPanY = state.panY;
+    const startScale = state.scale;
+    const startTime = performance.now();
+
+    function step(now) {
+      const elapsed = now - startTime;
+      const t = Math.min(1, elapsed / durationMs);
+      const eased = easeOutCubic(t);
+
+      state.panX = startPanX + (targetPanX - startPanX) * eased;
+      state.panY = startPanY + (targetPanY - startPanY) * eased;
+      state.scale = startScale + (targetScale - startScale) * eased;
+      applyTransform();
+
+      if (t < 1) {
+        state.camAnimFrame = requestAnimationFrame(step);
+      } else {
+        state.camAnimFrame = null;
+      }
+    }
+
+    state.camAnimFrame = requestAnimationFrame(step);
+  }
+
+  // Εστίαση κάμερας σε συγκεκριμένο κόμβο όταν επιλέγεται από αναζήτηση
+  function centerCameraOnNode(nodeId) {
+    const entry = state.posById.get(nodeId);
+    if (!entry) return;
+    const rect = graphSvg.getBoundingClientRect();
+    const w = Math.max(300, rect.width);
+    const h = Math.max(250, rect.height);
+    const targetScale = Math.max(state.scale, 0.95);
+    const cx = entry.x + NODE_WIDTH / 2;
+    const cy = entry.y + NODE_HEIGHT / 2;
+    const targetPanX = w / 2 - cx * targetScale;
+    const targetPanY = h / 2 - cy * targetScale;
+    animateViewportTo(targetPanX, targetPanY, targetScale, 360);
+  }
+
   // ============================================================================
   // Theme Management (System Light / Dark + Manual Override)
   // ============================================================================
@@ -74,7 +153,7 @@
     document.documentElement.setAttribute("data-theme", next);
     localStorage.setItem("rakos_theme", next);
     if (state.currentGraph) {
-      renderGraph(state.currentGraph, false);
+      renderGraph(state.currentGraph, false, false);
     }
   }
 
@@ -185,10 +264,11 @@
         return;
       }
 
+      const wasLanding = !landingView.classList.contains("hidden");
       state.currentLens = data.lens || lensName;
       state.currentGraph = data;
-      // Clear previous custom node positions when switching lenses
       state.customPositions.clear();
+      state.hoveredNodeId = null;
 
       landingView.classList.add("hidden");
       topbar.classList.remove("hidden");
@@ -201,35 +281,29 @@
       lensTitle.textContent = data.title || "";
       lensDesc.textContent = data.description || "";
 
-      renderGraph(data, true);
-
       const autoInspect = inspectAfterId || data.focus_node_id;
       if (autoInspect) {
         state.selectedNodeId = autoInspect;
-        updateSelectedNodeOutlines();
         openInspector(autoInspect);
       }
+
+      // Χρήση requestAnimationFrame ώστε αν μόλις ανοίξαμε το workspaceView να έχει έγκυρες διαστάσεις
+      requestAnimationFrame(() => {
+        renderGraph(data, true, true, !wasLanding);
+        if (inspectAfterId && state.posById.has(inspectAfterId)) {
+          centerCameraOnNode(inspectAfterId);
+        }
+      });
     } catch (_) {
       showToast("Unable to reach Rakos server");
     }
   }
 
   // ============================================================================
-  // Hierarchical SVG DAG Renderer + Independent Per-Node Dragging (60fps)
+  // Hierarchical SVG DAG Renderer + Smooth 60fps Node/Edge Engine
   // ============================================================================
-  function renderGraph(graph, autoFit) {
-    viewportGroup.innerHTML = "";
-    state.posById.clear();
-    const nodes = graph.nodes || [];
-    const edges = graph.edges || [];
-
-    if (nodes.length === 0) {
-      emptyGraphNotice.classList.remove("hidden");
-      return;
-    }
-    emptyGraphNotice.classList.add("hidden");
-
-    // 1. Group nodes by Layer (0..N) for initial automatic layout
+  function computeDefaultLayoutMap(nodes) {
+    const defaults = new Map();
     const layersMap = new Map();
     nodes.forEach((n) => {
       const l = typeof n.layer === "number" ? n.layer : 0;
@@ -253,10 +327,45 @@
 
       colNodes.forEach((n, rowIdx) => {
         const defaultY = startY + rowIdx * NODE_GAP_Y;
-        const custom = state.customPositions.get(n.id);
-        const x = custom ? custom.x : defaultX;
-        const y = custom ? custom.y : defaultY;
-        state.posById.set(n.id, { x, y, node: n, groupEl: null, rectEl: null });
+        defaults.set(n.id, { x: defaultX, y: defaultY, colIdx, rowIdx });
+      });
+    });
+
+    return defaults;
+  }
+
+  function renderGraph(graph, autoFit, animateEntrance = true, animateCamera = true) {
+    if (state.layoutAnimFrame) {
+      cancelAnimationFrame(state.layoutAnimFrame);
+      state.layoutAnimFrame = null;
+    }
+    viewportGroup.innerHTML = "";
+    state.posById.clear();
+    state.edgeRefs = [];
+
+    const nodes = graph.nodes || [];
+    if (nodes.length === 0) {
+      emptyGraphNotice.classList.remove("hidden");
+      return;
+    }
+    emptyGraphNotice.classList.add("hidden");
+
+    const defaultCoords = computeDefaultLayoutMap(nodes);
+    nodes.forEach((n) => {
+      const def = defaultCoords.get(n.id) || { x: 0, y: 0, colIdx: 0, rowIdx: 0 };
+      const custom = state.customPositions.get(n.id);
+      const x = custom ? custom.x : def.x;
+      const y = custom ? custom.y : def.y;
+      state.posById.set(n.id, {
+        x,
+        y,
+        defaultX: def.x,
+        defaultY: def.y,
+        colIdx: def.colIdx,
+        rowIdx: def.rowIdx,
+        node: n,
+        groupEl: null,
+        rectEl: null,
       });
     });
 
@@ -268,25 +377,40 @@
     const textMain = styles.getPropertyValue("--text-main").trim() || "#0f172a";
     const textSub = styles.getPropertyValue("--text-subtle").trim() || "#64748b";
 
-    // 2. Edges group (dynamically re-rendered while dragging a node)
+    // 1. Δημιουργία ομάδας ακμών (με υποστήριξη animated flow & γρήγορου 60fps geometry update)
     const edgesGroup = createSVG("g");
     state.edgesGroupEl = edgesGroup;
     viewportGroup.appendChild(edgesGroup);
-    renderEdgesOnly();
+    buildEdgeElements();
+    updateEdgePositionsFast();
 
-    // 3. Render Nodes (each node can be dragged independently)
+    // 2. Δημιουργία ομάδας κόμβων (με staggered entrance animation & smart neighbor hover)
     const nodesGroup = createSVG("g");
     state.posById.forEach((entry) => {
-      const { x, y, node } = entry;
+      const { x, y, colIdx, rowIdx, node } = entry;
       const accent = colorForNode(node);
       const isSelected = state.selectedNodeId === node.id;
 
+      const classes = ["graph-node"];
+      if (animateEntrance && !prefersReducedMotion()) {
+        classes.push("node-enter");
+      }
+      if (isSelected) {
+        classes.push("is-selected");
+      }
+
+      const staggerMs = Math.min(340, colIdx * 55 + rowIdx * 18);
       const g = createSVG("g", {
+        class: classes.join(" "),
         transform: `translate(${x}, ${y})`,
-        style: "cursor: grab;",
+        style: `cursor: grab; --stagger: ${staggerMs}ms;`,
       });
 
+      // Εσωτερικό group για CSS scale/pop animations ώστε να μη συγκρούεται με το SVG translate(x,y)
+      const inner = createSVG("g", { class: "node-card-inner" });
+
       const rect = createSVG("rect", {
+        class: "node-rect",
         x: 0,
         y: 0,
         width: NODE_WIDTH,
@@ -296,7 +420,7 @@
         stroke: isSelected ? accent : nodeStroke,
         "stroke-width": isSelected ? "2.5" : "1.3",
       });
-      g.appendChild(rect);
+      inner.appendChild(rect);
 
       entry.groupEl = g;
       entry.rectEl = rect;
@@ -309,7 +433,7 @@
         rx: 2.5,
         fill: accent,
       });
-      g.appendChild(stripe);
+      inner.appendChild(stripe);
 
       const typeTxt = createSVG("text", {
         x: 14,
@@ -320,7 +444,7 @@
         "letter-spacing": "0.5",
       });
       typeTxt.textContent = node.type;
-      g.appendChild(typeTxt);
+      inner.appendChild(typeTxt);
 
       if (node.badge) {
         const bText = truncateText(node.badge, 13);
@@ -343,8 +467,8 @@
           "font-weight": "700",
         });
         bLbl.textContent = bText;
-        g.appendChild(bRect);
-        g.appendChild(bLbl);
+        inner.appendChild(bRect);
+        inner.appendChild(bLbl);
       }
 
       const titleTxt = createSVG("text", {
@@ -355,7 +479,7 @@
         "font-weight": "700",
       });
       titleTxt.textContent = truncateText(node.label, 24);
-      g.appendChild(titleTxt);
+      inner.appendChild(titleTxt);
 
       if (node.sublabel) {
         const subTxt = createSVG("text", {
@@ -365,13 +489,33 @@
           "font-size": "10.5",
         });
         subTxt.textContent = truncateText(node.sublabel, 28);
-        g.appendChild(subTxt);
+        inner.appendChild(subTxt);
       }
 
-      // Start drag/click on node (WITHOUT appendChild on mousedown, which would cancel browser click events)
+      g.appendChild(inner);
+
+      // Αφαίρεση κλάσης node-enter μετά το πέρας του αρχικού pop-in ώστε το hover transform να δουλεύει ελεύθερα
+      if (animateEntrance && !prefersReducedMotion()) {
+        setTimeout(() => g.classList.remove("node-enter"), staggerMs + 420);
+      }
+
+      // Smart Neighbor Highlight στο hover
+      g.addEventListener("mouseenter", () => {
+        if (state.draggingNodeId || state.isPanningCanvas) return;
+        state.hoveredNodeId = node.id;
+        applyHoverHighlight(node.id);
+      });
+      g.addEventListener("mouseleave", () => {
+        if (state.draggingNodeId) return;
+        state.hoveredNodeId = null;
+        clearHoverHighlight();
+      });
+
+      // Έναρξη drag ή click στον κόμβο
       g.addEventListener("mousedown", (ev) => {
         if (ev.button !== 0) return;
         ev.stopPropagation();
+        cancelCameraAnimations();
         state.draggingNodeId = node.id;
         state.nodeStartMouseX = ev.clientX;
         state.nodeStartMouseY = ev.clientY;
@@ -379,6 +523,7 @@
         state.nodeOrigY = entry.y;
         state.nodeDragMoved = false;
         g.style.cursor = "grabbing";
+        g.classList.add("is-dragging");
       });
 
       nodesGroup.appendChild(g);
@@ -386,26 +531,98 @@
     viewportGroup.appendChild(nodesGroup);
 
     if (autoFit) {
-      fitGraphToViewport();
+      fitGraphToViewport(animateCamera);
     } else {
       applyTransform();
     }
   }
 
-  function renderEdgesOnly() {
+  // Κατασκευή των SVG στοιχείων ακμών μία φορά ανά render (ώστε το dragging & τα animations να τρέχουν στα 60fps χωρίς DOM thrashing)
+  function buildEdgeElements() {
     if (!state.edgesGroupEl || !state.currentGraph) return;
     state.edgesGroupEl.innerHTML = "";
+    state.edgeRefs = [];
 
     const edges = state.currentGraph.edges || [];
     const styles = getComputedStyle(document.documentElement);
     const surfaceBg = styles.getPropertyValue("--bg-surface").trim() || "#ffffff";
 
     edges.forEach((ed) => {
-      const src = state.posById.get(ed.source);
-      const dst = state.posById.get(ed.target);
+      const bundle = createSVG("g", { class: "edge-bundle" });
+      const edgeColor = colorForEdgeKind(ed.kind);
+      const markerId = markerForEdgeKind(ed.kind);
+
+      const basePath = createSVG("path", {
+        fill: "none",
+        stroke: edgeColor,
+        "stroke-width": ed.kind === "valid" || ed.kind === "pivot" ? "2.3" : "1.85",
+        "marker-end": `url(#${markerId})`,
+        opacity: ed.kind === "untested" ? "0.75" : "0.88",
+      });
+      if (ed.kind === "untested") {
+        basePath.setAttribute("stroke-dasharray", "6 5");
+      }
+      bundle.appendChild(basePath);
+
+      // Προσθήκη διακριτικού directional flow overlay σε ενεργές διαδρομές (pivot, valid, attack)
+      let flowPath = null;
+      if (ed.kind === "pivot" || ed.kind === "valid" || ed.kind === "attack") {
+        flowPath = createSVG("path", {
+          class: "edge-flow-overlay",
+          fill: "none",
+          stroke: "#ffffff",
+          "stroke-width": "1.6",
+          opacity: "0.55",
+        });
+        bundle.appendChild(flowPath);
+      }
+
+      let pillEl = null;
+      let txtEl = null;
+      let lblWidth = 0;
+      if (ed.label) {
+        lblWidth = Math.min(185, Math.max(54, ed.label.length * 6.4 + 14));
+        pillEl = createSVG("rect", {
+          width: lblWidth,
+          height: 18,
+          rx: 5,
+          fill: surfaceBg,
+          stroke: edgeColor,
+          "stroke-width": "1",
+          opacity: "0.95",
+        });
+        txtEl = createSVG("text", {
+          "text-anchor": "middle",
+          fill: edgeColor,
+          "font-size": "10",
+          "font-weight": "600",
+          "font-family": "ui-monospace, SFMono-Regular, Consolas, monospace",
+        });
+        txtEl.textContent = truncateText(ed.label, 27);
+        bundle.appendChild(pillEl);
+        bundle.appendChild(txtEl);
+      }
+
+      state.edgesGroupEl.appendChild(bundle);
+      state.edgeRefs.push({
+        edge: ed,
+        bundleEl: bundle,
+        basePath,
+        flowPath,
+        pillEl,
+        txtEl,
+        lblWidth,
+      });
+    });
+  }
+
+  // Ταχύτατη ενημέρωση συντεταγμένων Bezier καμπυλών σε O(E) χωρίς ανακατασκευή DOM
+  function updateEdgePositionsFast() {
+    state.edgeRefs.forEach((ref) => {
+      const src = state.posById.get(ref.edge.source);
+      const dst = state.posById.get(ref.edge.target);
       if (!src || !dst) return;
 
-      // Smart anchor selection based on relative horizontal position of the two nodes
       const srcCenterX = src.x + NODE_WIDTH / 2;
       const dstCenterX = dst.x + NODE_WIDTH / 2;
       const forward = dstCenterX >= srcCenterX;
@@ -418,62 +635,112 @@
       const cx1 = forward ? x1 + dx : x1 - dx;
       const cx2 = forward ? x2 - dx : x2 + dx;
 
-      const edgeColor = colorForEdgeKind(ed.kind);
-      const markerId = markerForEdgeKind(ed.kind);
-
-      const path = createSVG("path", {
-        d: `M ${x1} ${y1} C ${cx1} ${y1}, ${cx2} ${y2}, ${x2} ${y2}`,
-        fill: "none",
-        stroke: edgeColor,
-        "stroke-width": ed.kind === "valid" || ed.kind === "pivot" ? "2.4" : "1.9",
-        "marker-end": `url(#${markerId})`,
-      });
-      if (ed.kind === "untested") {
-        path.setAttribute("stroke-dasharray", "6 5");
+      const dAttr = `M ${x1} ${y1} C ${cx1} ${y1}, ${cx2} ${y2}, ${x2} ${y2}`;
+      ref.basePath.setAttribute("d", dAttr);
+      if (ref.flowPath) {
+        ref.flowPath.setAttribute("d", dAttr);
       }
-      state.edgesGroupEl.appendChild(path);
 
-      if (ed.label) {
+      if (ref.pillEl && ref.txtEl) {
         const midX = (x1 + x2) / 2;
         const midY = (y1 + y2) / 2 - 6;
-        const lblWidth = Math.min(185, Math.max(54, ed.label.length * 6.4 + 14));
-
-        const pill = createSVG("rect", {
-          x: midX - lblWidth / 2,
-          y: midY - 10,
-          width: lblWidth,
-          height: 18,
-          rx: 5,
-          fill: surfaceBg,
-          stroke: edgeColor,
-          "stroke-width": "1",
-          opacity: "0.94",
-        });
-        const txt = createSVG("text", {
-          x: midX,
-          y: midY + 3,
-          "text-anchor": "middle",
-          fill: edgeColor,
-          "font-size": "10",
-          "font-weight": "600",
-          "font-family": "ui-monospace, SFMono-Regular, Consolas, monospace",
-        });
-        txt.textContent = truncateText(ed.label, 27);
-        state.edgesGroupEl.appendChild(pill);
-        state.edgesGroupEl.appendChild(txt);
+        ref.pillEl.setAttribute("x", midX - ref.lblWidth / 2);
+        ref.pillEl.setAttribute("y", midY - 10);
+        ref.txtEl.setAttribute("x", midX);
+        ref.txtEl.setAttribute("y", midY + 3);
       }
     });
+  }
+
+  function applyHoverHighlight(focusId) {
+    const neighborNodes = new Set([focusId]);
+    state.edgeRefs.forEach((ref) => {
+      const connected = ref.edge.source === focusId || ref.edge.target === focusId;
+      if (connected) {
+        neighborNodes.add(ref.edge.source);
+        neighborNodes.add(ref.edge.target);
+        ref.bundleEl.classList.remove("is-dimmed");
+      } else {
+        ref.bundleEl.classList.add("is-dimmed");
+      }
+    });
+
+    state.posById.forEach((entry, id) => {
+      if (!entry.groupEl) return;
+      entry.groupEl.classList.toggle("is-dimmed", !neighborNodes.has(id));
+    });
+  }
+
+  function clearHoverHighlight() {
+    state.edgeRefs.forEach((ref) => ref.bundleEl.classList.remove("is-dimmed"));
+    state.posById.forEach((entry) => {
+      if (entry.groupEl) entry.groupEl.classList.remove("is-dimmed");
+    });
+  }
+
+  // Ομαλή επιστροφή κόμβων στις αυτόματες θέσεις τους όταν πατιέται το Auto-Layout
+  function animateAutoLayoutReset() {
+    if (!state.currentGraph || state.posById.size === 0) return;
+    state.customPositions.clear();
+
+    if (prefersReducedMotion()) {
+      renderGraph(state.currentGraph, true, false, false);
+      return;
+    }
+
+    if (state.layoutAnimFrame) {
+      cancelAnimationFrame(state.layoutAnimFrame);
+    }
+
+    const snapshots = [];
+    state.posById.forEach((entry) => {
+      snapshots.push({
+        entry,
+        fromX: entry.x,
+        fromY: entry.y,
+        toX: entry.defaultX,
+        toY: entry.defaultY,
+      });
+    });
+
+    const duration = 360;
+    const startTime = performance.now();
+
+    function step(now) {
+      const t = Math.min(1, (now - startTime) / duration);
+      const eased = easeOutCubic(t);
+
+      snapshots.forEach((s) => {
+        s.entry.x = s.fromX + (s.toX - s.fromX) * eased;
+        s.entry.y = s.fromY + (s.toY - s.fromY) * eased;
+        if (s.entry.groupEl) {
+          s.entry.groupEl.setAttribute("transform", `translate(${s.entry.x}, ${s.entry.y})`);
+        }
+      });
+      updateEdgePositionsFast();
+
+      if (t < 1) {
+        state.layoutAnimFrame = requestAnimationFrame(step);
+      } else {
+        state.layoutAnimFrame = null;
+        recomputeBounds();
+        fitGraphToViewport(true);
+      }
+    }
+
+    state.layoutAnimFrame = requestAnimationFrame(step);
   }
 
   function updateSelectedNodeOutlines() {
     const styles = getComputedStyle(document.documentElement);
     const nodeStroke = styles.getPropertyValue("--node-stroke").trim() || "#cbd5e1";
     state.posById.forEach((entry) => {
-      if (!entry.rectEl) return;
+      if (!entry.rectEl || !entry.groupEl) return;
       const isSel = state.selectedNodeId === entry.node.id;
       const accent = colorForNode(entry.node);
       entry.rectEl.setAttribute("stroke", isSel ? accent : nodeStroke);
       entry.rectEl.setAttribute("stroke-width", isSel ? "2.5" : "1.3");
+      entry.groupEl.classList.toggle("is-selected", isSel);
     });
   }
 
@@ -535,9 +802,9 @@
   }
 
   // ============================================================================
-  // Canvas Panning (Background) vs Independent Node Dragging + Zoom
+  // Canvas Panning, Per-Node Dragging & Smooth Wheel Zoom
   // ============================================================================
-  function fitGraphToViewport() {
+  function fitGraphToViewport(animate = true) {
     recomputeBounds();
     const rect = graphSvg.getBoundingClientRect();
     const w = Math.max(300, rect.width);
@@ -548,34 +815,40 @@
     const pad = 90;
     const scaleX = (w - pad * 2) / gw;
     const scaleY = (h - pad * 2) / gh;
-    state.scale = Math.min(1.25, Math.max(0.35, Math.min(scaleX, scaleY)));
+    const targetScale = Math.min(1.25, Math.max(0.35, Math.min(scaleX, scaleY)));
+    const targetPanX = (w - gw * targetScale) / 2 - state.graphBounds.minX * targetScale;
+    const targetPanY = (h - gh * targetScale) / 2 - state.graphBounds.minY * targetScale;
 
-    state.panX = (w - gw * state.scale) / 2 - state.graphBounds.minX * state.scale;
-    state.panY = (h - gh * state.scale) / 2 - state.graphBounds.minY * state.scale;
-    applyTransform();
+    if (animate === true) {
+      animateViewportTo(targetPanX, targetPanY, targetScale, 360);
+    } else {
+      cancelCameraAnimations();
+      state.panX = targetPanX;
+      state.panY = targetPanY;
+      state.scale = targetScale;
+      applyTransform();
+    }
   }
 
   function applyTransform() {
     viewportGroup.setAttribute("transform", `translate(${state.panX}, ${state.panY}) scale(${state.scale})`);
   }
 
-  // Mousedown on EMPTY BACKGROUND -> pan the entire canvas
   graphSvg.addEventListener("mousedown", (ev) => {
     if (ev.button !== 0) return;
+    cancelCameraAnimations();
     state.isPanningCanvas = true;
     state.panStartX = ev.clientX - state.panX;
     state.panStartY = ev.clientY - state.panY;
   });
 
   window.addEventListener("mousemove", (ev) => {
-    // 1. Independent dragging of a single node
     if (state.draggingNodeId) {
       const dxScreen = ev.clientX - state.nodeStartMouseX;
       const dyScreen = ev.clientY - state.nodeStartMouseY;
       const entry = state.posById.get(state.draggingNodeId);
       if (!state.nodeDragMoved && Math.hypot(dxScreen, dyScreen) > 5) {
         state.nodeDragMoved = true;
-        // Bring node to front ONLY once actual dragging has started
         if (entry && entry.groupEl && entry.groupEl.parentNode) {
           entry.groupEl.parentNode.appendChild(entry.groupEl);
         }
@@ -585,12 +858,11 @@
         entry.y = state.nodeOrigY + dyScreen / state.scale;
         entry.groupEl.setAttribute("transform", `translate(${entry.x}, ${entry.y})`);
         state.customPositions.set(state.draggingNodeId, { x: entry.x, y: entry.y });
-        renderEdgesOnly();
+        updateEdgePositionsFast();
       }
       return;
     }
 
-    // 2. Dragging canvas background
     if (state.isPanningCanvas) {
       state.panX = ev.clientX - state.panStartX;
       state.panY = ev.clientY - state.panStartY;
@@ -605,6 +877,7 @@
       const entry = state.posById.get(clickedOrDraggedId);
       if (entry && entry.groupEl) {
         entry.groupEl.style.cursor = "grab";
+        entry.groupEl.classList.remove("is-dragging");
       }
       state.draggingNodeId = null;
       state.nodeDragMoved = false;
@@ -612,7 +885,6 @@
       if (wasDragged) {
         recomputeBounds();
       } else {
-        // Clean click on node -> open Side-Panel Inspector
         state.selectedNodeId = clickedOrDraggedId;
         updateSelectedNodeOutlines();
         openInspector(clickedOrDraggedId);
@@ -621,22 +893,67 @@
     state.isPanningCanvas = false;
   });
 
+  // Smooth Wheel / Trackpad Zoom με damping interpolation
   graphSvg.addEventListener("wheel", (ev) => {
     ev.preventDefault();
-    const factor = ev.deltaY < 0 ? 1.1 : 0.9;
-    const nextScale = Math.min(2.4, Math.max(0.25, state.scale * factor));
+    if (state.camAnimFrame) {
+      cancelAnimationFrame(state.camAnimFrame);
+      state.camAnimFrame = null;
+    }
+    if (!state.wheelAnimFrame) {
+      state.wheelTargetPanX = state.panX;
+      state.wheelTargetPanY = state.panY;
+      state.wheelTargetScale = state.scale;
+    }
+
+    const zoomIntensity = Math.min(0.22, Math.max(0.06, Math.abs(ev.deltaY) * 0.0012));
+    const factor = ev.deltaY < 0 ? 1 + zoomIntensity : 1 / (1 + zoomIntensity);
+    const nextScale = Math.min(2.6, Math.max(0.25, state.wheelTargetScale * factor));
     const rect = graphSvg.getBoundingClientRect();
     const mx = ev.clientX - rect.left;
     const my = ev.clientY - rect.top;
 
-    state.panX = mx - ((mx - state.panX) / state.scale) * nextScale;
-    state.panY = my - ((my - state.panY) / state.scale) * nextScale;
-    state.scale = nextScale;
-    applyTransform();
+    state.wheelTargetPanX = mx - ((mx - state.wheelTargetPanX) / state.wheelTargetScale) * nextScale;
+    state.wheelTargetPanY = my - ((my - state.wheelTargetPanY) / state.wheelTargetScale) * nextScale;
+    state.wheelTargetScale = nextScale;
+
+    if (prefersReducedMotion()) {
+      state.panX = state.wheelTargetPanX;
+      state.panY = state.wheelTargetPanY;
+      state.scale = state.wheelTargetScale;
+      applyTransform();
+      return;
+    }
+
+    if (!state.wheelAnimFrame) {
+      const smoothZoomStep = () => {
+        const lerp = 0.28;
+        state.panX += (state.wheelTargetPanX - state.panX) * lerp;
+        state.panY += (state.wheelTargetPanY - state.panY) * lerp;
+        state.scale += (state.wheelTargetScale - state.scale) * lerp;
+        applyTransform();
+
+        const done =
+          Math.abs(state.wheelTargetScale - state.scale) < 0.0008 &&
+          Math.abs(state.wheelTargetPanX - state.panX) < 0.25 &&
+          Math.abs(state.wheelTargetPanY - state.panY) < 0.25;
+
+        if (done) {
+          state.panX = state.wheelTargetPanX;
+          state.panY = state.wheelTargetPanY;
+          state.scale = state.wheelTargetScale;
+          applyTransform();
+          state.wheelAnimFrame = null;
+        } else {
+          state.wheelAnimFrame = requestAnimationFrame(smoothZoomStep);
+        }
+      };
+      state.wheelAnimFrame = requestAnimationFrame(smoothZoomStep);
+    }
   }, { passive: false });
 
   // ============================================================================
-  // Right Side-Panel (Inspector Drawer)
+  // Right Side-Panel (Slide-In Inspector Drawer)
   // ============================================================================
   async function openInspector(nodeId) {
     try {
@@ -758,8 +1075,14 @@
       }
 
       inspBody.innerHTML = html;
-      sidePanel.classList.remove("hidden");
+      sidePanel.classList.remove("hidden", "panel-closed");
     } catch (_) {}
+  }
+
+  function closeInspector() {
+    sidePanel.classList.add("panel-closed");
+    state.selectedNodeId = null;
+    updateSelectedNodeOutlines();
   }
 
   function addQuickBtn(label, onClick) {
@@ -771,7 +1094,7 @@
   }
 
   // ============================================================================
-  // Export 2x HiDPI PNG directly to evidence/ folder (preserving custom node positions)
+  // Export 2x HiDPI PNG directly to evidence/ folder (clean static snapshot)
   // ============================================================================
   async function saveGraphToEvidencePNG() {
     if (!state.currentGraph || !state.currentGraph.nodes || state.currentGraph.nodes.length === 0) {
@@ -794,6 +1117,11 @@
     if (clonedVp) {
       clonedVp.setAttribute("transform", "translate(0,0) scale(1)");
     }
+    // Αφαίρεση live animation overlays/dimming ώστε το PNG αναφοράς να είναι κρυστάλλινο
+    clonedSvg.querySelectorAll(".edge-flow-overlay").forEach((el) => el.remove());
+    clonedSvg.querySelectorAll(".is-dimmed, .node-enter").forEach((el) => {
+      el.classList.remove("is-dimmed", "node-enter");
+    });
 
     const styles = getComputedStyle(document.documentElement);
     const bgCanvas = styles.getPropertyValue("--bg-canvas").trim() || "#f8fafc";
@@ -874,28 +1202,19 @@
   });
 
   document.getElementById("btnHome").addEventListener("click", () => {
+    cancelCameraAnimations();
     workspaceView.classList.add("hidden");
     topbar.classList.add("hidden");
     landingView.classList.remove("hidden");
     loadMeta();
   });
 
-  document.getElementById("btnAutoLayout").addEventListener("click", () => {
-    state.customPositions.clear();
-    if (state.currentGraph) {
-      renderGraph(state.currentGraph, true);
-    }
-  });
-
-  document.getElementById("btnFit").addEventListener("click", fitGraphToViewport);
+  document.getElementById("btnAutoLayout").addEventListener("click", animateAutoLayoutReset);
+  document.getElementById("btnFit").addEventListener("click", () => fitGraphToViewport(true));
   document.getElementById("btnSaveEvidence").addEventListener("click", saveGraphToEvidencePNG);
   document.getElementById("btnThemeToggle").addEventListener("click", toggleTheme);
   document.getElementById("btnThemeLanding").addEventListener("click", toggleTheme);
-  document.getElementById("btnClosePanel").addEventListener("click", () => {
-    sidePanel.classList.add("hidden");
-    state.selectedNodeId = null;
-    updateSelectedNodeOutlines();
-  });
+  document.getElementById("btnClosePanel").addEventListener("click", closeInspector);
 
   initTheme();
   bindSearchBox(heroSearchInput, heroSearchDropdown);
