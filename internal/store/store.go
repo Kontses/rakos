@@ -95,7 +95,7 @@ type FindingRow struct {
 	LastSeen        string
 }
 
-// PivotRouteRow maps to a row from the v_pivots view.
+// PivotRouteRow maps to a row from the v_pivots view (enriched dynamically with live TunnelStatus).
 type PivotRouteRow struct {
 	SubnetID      string `json:"subnet_id"`
 	CIDR          string `json:"cidr"`
@@ -103,6 +103,8 @@ type PivotRouteRow struct {
 	PivotTool     string `json:"pivot_tool,omitempty"`
 	TunnelIface   string `json:"tunnel_iface,omitempty"`
 	ProxyURL      string `json:"proxy_url,omitempty"`
+	TunnelStatus  string `json:"tunnel_status,omitempty"`
+	TunnelDetail  string `json:"tunnel_detail,omitempty"`
 	HostsInSubnet int    `json:"hosts_in_subnet"`
 	LastSeen      string `json:"last_seen"`
 }
@@ -442,6 +444,9 @@ func (s *Store) ListPivots(ctx context.Context) ([]PivotRouteRow, error) {
 // ListPivotOpportunities identifies hosts where a valid/discovered SECRET or CREDENTIAL exists
 // while shell/host access has not yet been achieved (access_level = 'NONE').
 func (s *Store) ListPivotOpportunities(ctx context.Context) ([]PivotOpportunity, error) {
+	// Φόρτωση του out_of_scope matcher ΠΡΙΝ ανοίξει το cursor (SetMaxOpenConns=1).
+	oos := s.LoadOutOfScopeMatcher(ctx)
+
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT DISTINCT
 			h.id AS host_id,
@@ -479,13 +484,19 @@ func (s *Store) ListPivotOpportunities(ctx context.Context) ([]PivotOpportunity,
 		if err := rows.Scan(&p.HostID, &p.HostLabel, &p.CredID, &p.CredLabel, &p.AuthTarget, &p.AuthStatus, &p.OpenService); err != nil {
 			return nil, err
 		}
+		if !oos.IsEmpty() && oos.Matches(p.HostLabel, p.AuthTarget) {
+			continue
+		}
 		out = append(out, p)
 	}
 	return out, rows.Err()
 }
 
-// ListCoverageGaps queries the v_coverage_gaps view.
+// ListCoverageGaps queries the v_coverage_gaps view (automatically excluding targets matched by out_of_scope guardrails).
 func (s *Store) ListCoverageGaps(ctx context.Context) ([]CoverageGapRow, error) {
+	// Φόρτωση του out_of_scope matcher ΠΡΙΝ ανοίξει το cursor (SetMaxOpenConns=1).
+	oos := s.LoadOutOfScopeMatcher(ctx)
+
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT node_id, node_type, label, canonical_key, first_seen, last_seen
 		 FROM v_coverage_gaps ORDER BY canonical_key`,
@@ -500,6 +511,9 @@ func (s *Store) ListCoverageGaps(ctx context.Context) ([]CoverageGapRow, error) 
 		var g CoverageGapRow
 		if err := rows.Scan(&g.NodeID, &g.NodeType, &g.Label, &g.CanonicalKey, &g.FirstSeen, &g.LastSeen); err != nil {
 			return nil, err
+		}
+		if !oos.IsEmpty() && oos.Matches(g.CanonicalKey, g.Label) {
+			continue
 		}
 		out = append(out, g)
 	}

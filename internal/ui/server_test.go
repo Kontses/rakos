@@ -119,8 +119,27 @@ func TestGraphUILensesBlastRadiusAndEvidenceSave(t *testing.T) {
 	}
 	ts := httptest.NewServer(handler)
 	defer ts.Close()
+	tok := uiSrv.SessionToken()
 
-	// 1. Verify serving of the offline embedded UI (zero external CDNs).
+	doAuthGet := func(urlStr string) (*http.Response, error) {
+		req, rErr := http.NewRequest(http.MethodGet, urlStr, nil)
+		if rErr != nil {
+			return nil, rErr
+		}
+		req.Header.Set(ui.TokenHeaderName, tok)
+		return http.DefaultClient.Do(req)
+	}
+	doAuthPost := func(urlStr string, body []byte) (*http.Response, error) {
+		req, rErr := http.NewRequest(http.MethodPost, urlStr, bytes.NewReader(body))
+		if rErr != nil {
+			return nil, rErr
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set(ui.TokenHeaderName, tok)
+		return http.DefaultClient.Do(req)
+	}
+
+	// 1. Verify serving of the offline embedded UI (zero external CDNs + injected CSRF token meta tag).
 	resp, err := http.Get(ts.URL + "/")
 	if err != nil {
 		t.Fatal(err)
@@ -130,9 +149,12 @@ func TestGraphUILensesBlastRadiusAndEvidenceSave(t *testing.T) {
 	if !strings.Contains(string(indexHTML), "Rakos — Graph Explorer") || strings.Contains(string(indexHTML), "https://") {
 		t.Fatalf("index.html must be 100%% offline without external URLs: %s", string(indexHTML))
 	}
+	if !strings.Contains(string(indexHTML), `meta name="rakos-csrf-token"`) || !strings.Contains(string(indexHTML), tok) {
+		t.Fatalf("index.html must contain the per-session CSRF token meta tag")
+	}
 
 	// 2. Verify Blast Radius Lens -> must contain valid, failed, AND untested edges.
-	brResp, err := http.Get(ts.URL + "/api/graph/blast-radius?id=" + secID)
+	brResp, err := doAuthGet(ts.URL + "/api/graph/blast-radius?id=" + secID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -151,7 +173,7 @@ func TestGraphUILensesBlastRadiusAndEvidenceSave(t *testing.T) {
 	}
 
 	// 3. Verify Topology Lens -> contains pivot edge (ligolo0) and 0 raw SERVICE nodes on the canvas.
-	topoResp, err := http.Get(ts.URL + "/api/graph/topology")
+	topoResp, err := doAuthGet(ts.URL + "/api/graph/topology")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -165,7 +187,7 @@ func TestGraphUILensesBlastRadiusAndEvidenceSave(t *testing.T) {
 	}
 
 	// 4. Verify Node Inspector & OpSec Secret Redaction.
-	detResp, err := http.Get(ts.URL + "/api/node?id=" + secID)
+	detResp, err := doAuthGet(ts.URL + "/api/node?id=" + secID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -181,7 +203,7 @@ func TestGraphUILensesBlastRadiusAndEvidenceSave(t *testing.T) {
 		"filename": "../../attack_path_test.png",
 		"data_url": "data:image/png;base64," + base64.StdEncoding.EncodeToString(tinyPNG),
 	})
-	saveResp, err := http.Post(ts.URL+"/api/save-evidence", "application/json", bytes.NewReader(saveBody))
+	saveResp, err := doAuthPost(ts.URL+"/api/save-evidence", saveBody)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -278,9 +300,28 @@ func TestMultiHopTopologyLayersLiveRevisionAndTriageAPI(t *testing.T) {
 	}
 	ts := httptest.NewServer(handler)
 	defer ts.Close()
+	tok := uiSrv.SessionToken()
+
+	doGet := func(urlStr string) (*http.Response, error) {
+		req, rErr := http.NewRequest(http.MethodGet, urlStr, nil)
+		if rErr != nil {
+			return nil, rErr
+		}
+		req.Header.Set(ui.TokenHeaderName, tok)
+		return http.DefaultClient.Do(req)
+	}
+	doPost := func(urlStr string, body []byte) (*http.Response, error) {
+		req, rErr := http.NewRequest(http.MethodPost, urlStr, bytes.NewReader(body))
+		if rErr != nil {
+			return nil, rErr
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set(ui.TokenHeaderName, tok)
+		return http.DefaultClient.Do(req)
+	}
 
 	// 1. Έλεγχος Multi-Hop Topology Layering: Host1 (1) < Subnet1 (2) < Host2 (3) < Subnet2 (4) < DC (5)
-	topoResp, err := http.Get(ts.URL + "/api/graph/topology")
+	topoResp, err := doGet(ts.URL + "/api/graph/topology")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -300,7 +341,7 @@ func TestMultiHopTopologyLayersLiveRevisionAndTriageAPI(t *testing.T) {
 	}
 
 	// 2. Έλεγχος Route Plan στο Node Inspector του DC
-	detResp, err := http.Get(ts.URL + "/api/node?id=" + dcNode.ID)
+	detResp, err := doGet(ts.URL + "/api/node?id=" + dcNode.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -312,7 +353,7 @@ func TestMultiHopTopologyLayersLiveRevisionAndTriageAPI(t *testing.T) {
 	}
 
 	// 3. Έλεγχος 1-Click Triage (/api/triage) & Live Revision token (/api/meta)
-	meta1Resp, _ := http.Get(ts.URL + "/api/meta")
+	meta1Resp, _ := doGet(ts.URL + "/api/meta")
 	var meta1 map[string]any
 	_ = json.NewDecoder(meta1Resp.Body).Decode(&meta1)
 	meta1Resp.Body.Close()
@@ -323,7 +364,7 @@ func TestMultiHopTopologyLayersLiveRevisionAndTriageAPI(t *testing.T) {
 		"target_id": findNode.ID,
 		"value":     "VERIFIED",
 	})
-	tResp, err := http.Post(ts.URL+"/api/triage", "application/json", bytes.NewReader(triageBody))
+	tResp, err := doPost(ts.URL+"/api/triage", triageBody)
 	if err != nil || tResp.StatusCode != http.StatusOK {
 		t.Fatalf("/api/triage set_status failed: %v", err)
 	}
@@ -334,18 +375,88 @@ func TestMultiHopTopologyLayersLiveRevisionAndTriageAPI(t *testing.T) {
 		"target_id": dcNode.ID,
 		"value":     "SYSTEM_ROOT",
 	})
-	aResp, err := http.Post(ts.URL+"/api/triage", "application/json", bytes.NewReader(accBody))
+	aResp, err := doPost(ts.URL+"/api/triage", accBody)
 	if err != nil || aResp.StatusCode != http.StatusOK {
 		t.Fatalf("/api/triage set_access failed: %v", err)
 	}
 	aResp.Body.Close()
 
-	meta2Resp, _ := http.Get(ts.URL + "/api/meta")
+	meta2Resp, _ := doGet(ts.URL + "/api/meta")
 	var meta2 map[string]any
 	_ = json.NewDecoder(meta2Resp.Body).Decode(&meta2)
 	meta2Resp.Body.Close()
 	rev2, _ := meta2["graph_revision"].(string)
 	if rev1 == "" || rev2 == "" || rev1 == rev2 {
 		t.Fatalf("expected graph_revision to update after triage: before=%q after=%q", rev1, rev2)
+	}
+}
+
+func TestUISecurityCSRFAndDNSRebindingProtection(t *testing.T) {
+	wsDir := t.TempDir()
+	dbPath := filepath.Join(wsDir, "engagement.db")
+	st, err := store.Open(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = st.Close()
+
+	uiSrv := ui.NewServer(ui.Config{DBPath: dbPath})
+	handler, err := uiSrv.Handler()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(handler)
+	defer ts.Close()
+
+	// 1. /api/health επιτρέπεται χωρίς token (για το `rakos doctor`), αλλά ΜΟΝΟ σε loopback Host!
+	hResp, err := http.Get(ts.URL + "/api/health")
+	if err != nil || hResp.StatusCode != http.StatusOK {
+		t.Fatalf("expected /api/health 200 OK on localhost, got %v", err)
+	}
+	hResp.Body.Close()
+
+	// 2. DNS Rebinding επίθεση (`Host: evil-rebind.attacker.htb:8484`) -> 403 Forbidden παντού!
+	rebindReq, _ := http.NewRequest(http.MethodGet, ts.URL+"/", nil)
+	rebindReq.Host = "evil-rebind.attacker.htb:8484"
+	rebindResp, err := http.DefaultClient.Do(rebindReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rebindResp.Body.Close()
+	if rebindResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 Forbidden on DNS rebinding Host header, got %d", rebindResp.StatusCode)
+	}
+
+	// 3. Cross-site read exfiltration χωρίς X-Rakos-Token -> 403 Forbidden
+	unauthRead, err := http.Get(ts.URL + "/api/graph/topology")
+	if err != nil {
+		t.Fatal(err)
+	}
+	unauthRead.Body.Close()
+	if unauthRead.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 Forbidden on /api/graph/topology without X-Rakos-Token, got %d", unauthRead.StatusCode)
+	}
+
+	// 4. CSRF POST στο /api/triage χωρίς X-Rakos-Token -> 403 Forbidden
+	csrfResp, err := http.Post(ts.URL+"/api/triage", "application/json", strings.NewReader(`{"action":"set_access","target_id":"host_1","value":"NONE"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	csrfResp.Body.Close()
+	if csrfResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 Forbidden on CSRF /api/triage without token, got %d", csrfResp.StatusCode)
+	}
+
+	// 5. Ακόμη και αν υπήρχε token, Sec-Fetch-Site: cross-site ή ξένο Origin μπλοκάρεται με 403 Forbidden
+	crossReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/triage", strings.NewReader(`{}`))
+	crossReq.Header.Set(ui.TokenHeaderName, uiSrv.SessionToken())
+	crossReq.Header.Set("Origin", "http://malicious-target.htb")
+	crossResp, err := http.DefaultClient.Do(crossReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	crossResp.Body.Close()
+	if crossResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 Forbidden on foreign Origin header, got %d", crossResp.StatusCode)
 	}
 }

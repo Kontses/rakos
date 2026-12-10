@@ -28,7 +28,7 @@ import (
 )
 
 // Version is the current release version of the Rakos binary (overridable via -ldflags "-X").
-var Version = "1.0.1"
+var Version = "1.1.0"
 
 // App executes Rakos command-line subcommands.
 type App struct {
@@ -90,6 +90,14 @@ func (a *App) Run(ctx context.Context, args []string) error {
 	switch sub {
 	case "init":
 		return a.cmdInit(ctx, dbPath, subArgs)
+	case "resume":
+		return a.cmdResume(ctx, dbPath, subArgs)
+	case "guardrail", "guardrails", "roe", "scope":
+		return a.cmdGuardrail(ctx, dbPath, subArgs)
+	case "intent", "intents", "hyp":
+		return a.cmdIntent(ctx, dbPath, subArgs)
+	case "triage":
+		return a.cmdTriage(ctx, dbPath, subArgs)
 	case "run", "exec-capture":
 		return a.cmdRun(ctx, dbPath, subArgs)
 	case "ingest":
@@ -677,12 +685,38 @@ func (a *App) cmdGaps(ctx context.Context, dbPath string, args []string) error {
 	if err != nil {
 		return err
 	}
+	guardrails, _ := st.GuardrailsMap(ctx)
+	intents, _ := st.ListIntents(ctx, false)
 
 	if *asJSON {
 		return writeJSON(a.Out, map[string]any{
+			"guardrails":          guardrails,
+			"active_intents":      intents,
 			"pivot_opportunities": pivots,
 			"untested_nodes":      gaps,
 		})
+	}
+
+	if oosRule, ok := guardrails["out_of_scope"]; ok && strings.TrimSpace(oosRule) != "" {
+		fmt.Fprintf(a.Out, "[Guardrail] Out-of-scope targets filtered out: %s\n", oosRule)
+	}
+	if lockRule, ok := guardrails["lockout_policy"]; ok && strings.TrimSpace(lockRule) != "" {
+		fmt.Fprintf(a.Out, "[Guardrail] Lockout policy: %s\n", lockRule)
+	}
+	if len(guardrails) > 0 {
+		fmt.Fprintln(a.Out)
+	}
+
+	if len(intents) > 0 {
+		fmt.Fprintln(a.Out, "=== [0] Active Analyst Hypotheses (Intents) ===")
+		tw := tabwriter.NewWriter(a.Out, 0, 0, 2, ' ', 0)
+		fmt.Fprintln(tw, "  INTENT_ID\tSTATUS\tPRIORITY\tTARGET\tHYPOTHESIS")
+		for _, it := range intents {
+			fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\t%s\n",
+				it.ID, it.Status, strings.ToUpper(it.Priority), it.TargetLabel, it.Hypothesis)
+		}
+		_ = tw.Flush()
+		fmt.Fprintln(a.Out)
 	}
 
 	fmt.Fprintln(a.Out, "=== [1] Pivot Opportunities (Credentials on Hosts without Shell / access_level=NONE) ===")
@@ -1023,7 +1057,7 @@ func isBooleanFlag(f string) bool {
 		"--verified-only", "-verified-only", "--open", "-open", "--ui", "-ui",
 		"--wrap", "-wrap", "--wrap-tools", "-wrap-tools",
 		"--daemon", "-daemon", "--status", "-status", "--stop", "-stop", "--auto-attach", "-auto-attach",
-		"--apply", "-apply", "--all", "-all":
+		"--apply", "-apply", "--all", "-all", "--promote", "-promote":
 		return true
 	default:
 		return false
@@ -1118,50 +1152,35 @@ func minInt(a, b int) int {
 }
 
 func (a *App) printUsage() {
-	raw := `Rakos — Local Graph-Based State & Context Engine (v1.0.1)
+	raw := `Rakos — Local-First Graph State & Context Engine (v1.1.0)
 
 Usage:
   rakos [--db engagement.db] <command> [options]
 
-Workspace, Shell Integration & Updates:
-  init [dir] [--agy]             Initialize target folders, notes.md, engagement.db & Agy Skill
-  shell [zsh|bash|powershell]    Emit shell hook for mktarget / settarget / lstargets / cltarget
-  target <mk|set|list|dirs>      Path-aware workspace management & recursive lookup in ~/Targets
-  update [--check] [--release]   Upgrade Rakos automatically to the latest GitHub release or main
+Cognitive Core & Context Continuity:
+  resume [--json]                1-screen handoff: RoE guardrails, footholds, live tunnel health, intents & top gaps
+  guardrail [set|list|rm|clear]  Pin scope & Rules of Engagement (--out-of-scope, --lockout, --rate-limit, --rules)
+  intent [add|list|done|drop]    Track active analyst hypotheses linked to graph nodes (--promote to VERIFIED finding)
 
-Tier 1 — Command Capture, Passive Ingestion, AI Server & Graph UI:
-  run [--] <cmd> [args...]       Run any tool with auto-injected output flags (-oX/--log/-of json/-o) & ingest on exit
-  ingest <file_or_dir>           Ingest outputs (nmap, ffuf, gobuster, nuclei, nxc, s3/aws, secretsdump, certipy, potfile)
-  import-nxc <db> [--subnet C]   Safely import (read-only) from a NetExec SQLite DB with scope filtering
-  watch [dir] [--daemon|--ui]    Passively watch workspace (--daemon, --status, --stop, --auto-attach, --log)
-  ui [--port 8484] [--open]      Launch optional visual Graph UI (127.0.0.1, Query-First 4 Lenses)
-  mcp [--include-raw-secrets]    Start MCP server (JSON-RPC 2.0 over stdio for agy / Ollama)
+Capture & Deterministic Ingestion:
+  run [--] <cmd> [args...]       Explicit capture ('rk <cmd>'): inject output flags, save transcript & ingest on exit
+  watch [dir] [--daemon|--stop]  Passively watch workspace (--daemon, --status, --stop, --ui) & auto-ingest settled files
+  ingest <file_or_dir>           Ingest nmap, ffuf, gobuster, nuclei, nxc, s3-compatible, secretsdump, certipy, potfile
+  import-nxc <db> [--subnet C]   Read-only scoped import from a NetExec SQLite database
 
-Tier 2 — Micro-CLI (Fast One-Line Loot & Pivot Mutations):
-  add identity --user U          Record user/SPN without a secret (--scope, --spn, --source)
-  add secret --type T --value V  Record secret/hash/@file (--user, --auth-to, --failed-on, --leaked-from)
-  add access --host IP --level L Record shell/access level (USER_SHELL, LOCAL_ADMIN, SYSTEM_ROOT, --via)
-  add vhost --name FQDN          Record virtual host / subdomain (--host IP, --port 80)
-  add finding --title T ...      Record verified finding directly without an artifact (--severity, --cwe)
-  add pivot --subnet C --via IP  Record pivot route (--tool ligolo-ng, --interface, --proxy)
-  add local-port --host IP ...   Record internal 127.0.0.1 listener (LOCAL_ONLY)
+Graph Queries, Multi-Hop Routing & Triage:
+  status / hosts / creds         Graph summary, host inventory, and redacted credentials (--reveal for cleartext)
+  findings / gaps / trace <tgt>  Categorized findings, intent-aware coverage gaps, and token-budgeted subgraphs
+  pivot <scan|list|route|down>   Live tunnel health (UP/DOWN), dual-homed NIC merge (--from-file) & proxychains routes
+  triage <verify|fp|oos> <id>    Lock finding status at Rank 3 of the State Lattice (aliases: verify, fp, oos)
+  suggest / accept / reject      Review queue (.rakos/suggestions.json) for flags, SSH keys, secrets & shell transcripts
 
-Tier 3 — Raw Artifacts, Suggestion Queue & Finding Promotion:
-  suggest [--all]                Scan loot/evidence/transcripts & review pending flags/keys/secrets/shells
-  accept / reject <id|--all>     Commit or dismiss queued loot suggestions without false-positive noise
-  attach <file> --target IP      Attach raw file (linpeas, winpeas, .kdbx, flag, loot) with SHA-256 hash
-  promote <artifact> --title T   Promote artifact to VERIFIED finding (VULN, PRIVESC, AD_ABUSE) with provenance
-
-Queries, Multi-Hop Routing, Triage & Reporting:
-  doctor [--json]                Audit DB/watcher/UI health, unparsed recon files, identity_only & pivot gaps
-  pivot scan [--from-file F]     Discover local tunnels/SOCKS health or dual-homed NICs (--apply)
-  route <target_ip>              Compute full multi-hop pivot chain & ready-to-run proxychains/nmap commands
-  status / hosts / pivots        View graph summary, host inventory, and multi-hop pivot routes
-  findings [--status S]          List findings with category (VULN, PRIVESC, AD_ABUSE, MISCONFIG)
-  creds [--reveal] / gaps        List identities & redacted secrets (--reveal for cleartext) and pivot gaps
-  trace <target> [--hops 2]      Cycle-safe, token-budgeted subgraph around a target node
-  verify / fp / oos <id>         Lock finding status at Tier 3 of the State Precedence Lattice
-  note / host <set-access|merge|rm> Record manual observations and manage or prune stale hosts
-  export [-o report.md]          Export Markdown report with SHA-256 provenance (--verified-only)`
+Manual Graph Mutations, Reporting & Interfaces:
+  add <identity|secret|access|vhost|finding|pivot|local-port>
+  host <set-access|merge|rm>     Update host shell level, merge dual-homed NICs, or prune stale lab IPs
+  attach <file> / promote <art>  Attach raw artifacts with SHA-256 and promote confirmed vectors into findings
+  export [-o report.md]          Export Markdown assessment report with SHA-256 provenance (--verified-only)
+  mcp / ui / doctor              Stdio MCP server (agy / Ollama), hardened localhost Graph UI, and workspace audit
+  init / target / shell / update Workspace setup, path-aware ~/Targets hooks (mktarget/settarget/rk), and updates`
 	fmt.Fprintln(a.Out, ColorizeHelpText(raw, a.useColor))
 }

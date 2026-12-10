@@ -62,6 +62,26 @@ CREATE TABLE IF NOT EXISTS edge_evidence (
     PRIMARY KEY (edge_id, evidence_id)
 );
 
+CREATE TABLE IF NOT EXISTS guardrails (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS intents (
+    id TEXT PRIMARY KEY,
+    target_node_id TEXT REFERENCES nodes(id) ON DELETE SET NULL,
+    target_ref TEXT NOT NULL DEFAULT '',
+    hypothesis TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'ACTIVE' CHECK(status IN ('ACTIVE','BLOCKED','PROVEN','DROPPED')),
+    priority TEXT NOT NULL DEFAULT 'normal' CHECK(priority IN ('high','normal','low')),
+    resolution_note TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_intents_status ON intents(status);
+
 -- ============================================================================
 -- Human-Readable SQLite Views (Ontology v2)
 -- ============================================================================
@@ -250,4 +270,19 @@ WHERE n.type IN ('SERVICE', 'ENDPOINT')
       SELECT 1 FROM edges es
       WHERE es.target_id = n.id AND es.status IN ('VERIFIED', 'FALSE_POSITIVE', 'OUT_OF_SCOPE')
   );
+
+DROP VIEW IF EXISTS v_intents;
+CREATE VIEW v_intents AS
+SELECT
+    i.id AS intent_id,
+    i.status AS status,
+    i.priority AS priority,
+    COALESCE(n.label, NULLIF(i.target_ref, ''), '(engagement)') AS target_label,
+    COALESCE(n.type, '') AS target_type,
+    i.hypothesis AS hypothesis,
+    i.resolution_note AS resolution_note,
+    i.created_at,
+    i.updated_at
+FROM intents i
+LEFT JOIN nodes n ON n.id = i.target_node_id;
 `

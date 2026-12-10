@@ -658,45 +658,39 @@ func (a *App) cmdTargetDirs(args []string) error {
 	return nil
 }
 
-// cmdShell εκτυπώνει το shell integration script (π.χ. `eval "$(rakos shell zsh [--wrap])"`).
+// cmdShell εκτυπώνει το shell integration script (`eval "$(rakos shell zsh)"`).
+// Σημείωση: Το παλιό --wrap αφαιρέθηκε στην v1.1.0 για απόλυτη ασφάλεια στο τερματικό
+// (χρησιμοποιούμε αποκλειστικά το ρητό `rk <cmd>` ή το `rakos watch --daemon`).
+// Αν κάποιο παλιό ~/.zshrc περνάει ακόμα --wrap, το αγνοούμε με ασφάλεια χωρίς να σπάει το shell startup.
 func (a *App) cmdShell(args []string) error {
 	shellName := "zsh"
-	wrapTools := false
+	legacyWrapRequested := false
 	for _, arg := range args {
 		t := strings.ToLower(strings.TrimSpace(arg))
 		switch t {
 		case "":
 			continue
 		case "--wrap", "-wrap", "--wrap-tools", "-wrap-tools":
-			wrapTools = true
+			legacyWrapRequested = true
 		default:
 			shellName = t
 		}
 	}
 
+	if legacyWrapRequested && a.Err != nil {
+		fmt.Fprintln(a.Err, "[rakos] note: '--wrap' was removed in v1.1.0 for shell safety; use explicit 'rk <cmd>' or 'rakos watch --daemon'.")
+	}
+
 	switch shellName {
 	case "zsh":
-		out := zshShellHook
-		if wrapTools {
-			out += posixToolWrappers
-		} else {
-			out += zshMissingFlagsHintHook
-		}
+		out := zshShellHook + zshMissingFlagsHintHook
 		_, err := fmt.Fprint(a.Out, out)
 		return err
 	case "bash", "sh":
-		out := bashShellHook
-		if wrapTools {
-			out += posixToolWrappers
-		}
-		_, err := fmt.Fprint(a.Out, out)
+		_, err := fmt.Fprint(a.Out, bashShellHook)
 		return err
 	case "powershell", "pwsh", "ps1":
-		out := powershellHook
-		if wrapTools {
-			out += powershellToolWrappers
-		}
-		_, err := fmt.Fprint(a.Out, out)
+		_, err := fmt.Fprint(a.Out, powershellHook)
 		return err
 	default:
 		return fmt.Errorf("unsupported shell %q (supported: zsh, bash, powershell)", shellName)
@@ -840,42 +834,6 @@ function global:cltarget {
 }
 `
 
-const posixToolWrappers = `
-# Opt-in Auto-Capture Wrappers (--wrap): route recon tools through 'rakos run' when a workspace is active
-_rakos_has_active_workspace() {
-    [ -n "${RAKOS_DB:-}" ] || [ -f "./engagement.db" ] || [ -f "../engagement.db" ]
-}
-
-nmap() {
-    if _rakos_has_active_workspace; then command rakos run -- nmap "$@"; else command nmap "$@"; fi
-}
-ffuf() {
-    if _rakos_has_active_workspace; then command rakos run -- ffuf "$@"; else command ffuf "$@"; fi
-}
-nuclei() {
-    if _rakos_has_active_workspace; then command rakos run -- nuclei "$@"; else command nuclei "$@"; fi
-}
-nxc() {
-    if _rakos_has_active_workspace; then command rakos run -- nxc "$@"; else command nxc "$@"; fi
-}
-netexec() {
-    if _rakos_has_active_workspace; then command rakos run -- netexec "$@"; else command netexec "$@"; fi
-}
-gobuster() {
-    if _rakos_has_active_workspace; then command rakos run -- gobuster "$@"; else command gobuster "$@"; fi
-}
-aws() {
-    if _rakos_has_active_workspace; then
-        case "${1:-}" in
-            s3|s3api) command rakos run -- aws "$@" ;;
-            *) command aws "$@" ;;
-        esac
-    else
-        command aws "$@"
-    fi
-}
-`
-
 const zshMissingFlagsHintHook = `
 # Non-intrusive Zsh preexec hint when running recon tools without output flags inside an active target
 _rakos_preexec_hint() {
@@ -886,49 +844,28 @@ _rakos_preexec_hint() {
         rk\ *|rakos\ *) return 0 ;;
         *nmap\ *)
             case "$cmd" in *-oX*|*-oA*|*-h*|*--help*) ;; *)
-                echo "[rakos hint] Missing -oX/-oA on nmap — prefix with 'rk' (or use 'rakos shell zsh --wrap') to auto-capture." >&2 ;;
+                echo "[rakos hint] Missing -oX/-oA on nmap — prefix with 'rk' to auto-capture." >&2 ;;
             esac ;;
         *nxc\ *|*netexec\ *)
             case "$cmd" in *--log*|*-h*|*--help*) ;; *)
-                echo "[rakos hint] Missing --log on nxc — prefix with 'rk' (or use 'rakos shell zsh --wrap') to auto-capture." >&2 ;;
+                echo "[rakos hint] Missing --log on nxc — prefix with 'rk' to auto-capture." >&2 ;;
             esac ;;
         *ffuf\ *)
             case "$cmd" in *-of\ json*|*-o\ *|*-h*|*--help*) ;; *)
-                echo "[rakos hint] Missing -of json -o on ffuf — prefix with 'rk' (or use 'rakos shell zsh --wrap') to auto-capture." >&2 ;;
+                echo "[rakos hint] Missing -of json -o on ffuf — prefix with 'rk' to auto-capture." >&2 ;;
             esac ;;
         *nuclei\ *)
             case "$cmd" in *-jsonl*|*-o\ *|*-h*|*--help*) ;; *)
-                echo "[rakos hint] Missing -jsonl -o on nuclei — prefix with 'rk' (or use 'rakos shell zsh --wrap') to auto-capture." >&2 ;;
+                echo "[rakos hint] Missing -jsonl -o on nuclei — prefix with 'rk' to auto-capture." >&2 ;;
             esac ;;
         *gobuster\ *)
             case "$cmd" in *-o\ *|*--output*|*-h*|*--help*) ;; *)
-                echo "[rakos hint] Missing -o on gobuster — prefix with 'rk' (or use 'rakos shell zsh --wrap') to auto-capture." >&2 ;;
+                echo "[rakos hint] Missing -o on gobuster — prefix with 'rk' to auto-capture." >&2 ;;
             esac ;;
-        *aws\ s3\ *|*aws\ s3api\ *)
-            echo "[rakos hint] Running AWS S3 without capture — prefix with 'rk' (or use 'rakos shell zsh --wrap') to auto-ingest buckets." >&2 ;;
     esac
 }
 if command -v add-zsh-hook >/dev/null 2>&1; then
     autoload -Uz add-zsh-hook
     add-zsh-hook preexec _rakos_preexec_hint
 fi
-`
-
-const powershellToolWrappers = `
-# Opt-in Auto-Capture Wrappers (--wrap) for PowerShell
-function global:_RakosHasActiveWorkspace {
-    return (-not [string]::IsNullOrEmpty($env:RAKOS_DB)) -or (Test-Path ".\engagement.db") -or (Test-Path "..\engagement.db")
-}
-function global:nmap   { if (_RakosHasActiveWorkspace) { & rakos run -- nmap @args }   else { & (Get-Command nmap -CommandType Application).Source @args } }
-function global:ffuf   { if (_RakosHasActiveWorkspace) { & rakos run -- ffuf @args }   else { & (Get-Command ffuf -CommandType Application).Source @args } }
-function global:nuclei { if (_RakosHasActiveWorkspace) { & rakos run -- nuclei @args } else { & (Get-Command nuclei -CommandType Application).Source @args } }
-function global:nxc    { if (_RakosHasActiveWorkspace) { & rakos run -- nxc @args }    else { & (Get-Command nxc -CommandType Application).Source @args } }
-function global:gobuster { if (_RakosHasActiveWorkspace) { & rakos run -- gobuster @args } else { & (Get-Command gobuster -CommandType Application).Source @args } }
-function global:aws {
-    if ((_RakosHasActiveWorkspace) -and ($args.Count -gt 0) -and ($args[0] -in @("s3", "s3api"))) {
-        & rakos run -- aws @args
-    } else {
-        & (Get-Command aws -CommandType Application).Source @args
-    }
-}
 `

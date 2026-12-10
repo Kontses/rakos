@@ -237,3 +237,133 @@ func TestMCPStdioSessionEndToEnd(t *testing.T) {
 		t.Fatalf("unexpected response from get_evidence_by_id: %s", framedOut.String())
 	}
 }
+
+func TestMCPPinnedGuardrailsOutOfScopeAndIntents(t *testing.T) {
+	tmpDir := t.TempDir()
+	dbPath := filepath.Join(tmpDir, "engagement.db")
+
+	st, err := store.Open(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eng := engine.New(st)
+	_, err = eng.ApplyMutations(context.Background(), []model.GraphMutation{{
+		Nodes: []model.NodeInput{
+			{
+				Type:         model.NodeHost,
+				CanonicalKey: "host:10.10.10.5",
+				Label:        "10.10.10.5",
+				Properties:   map[string]any{"ip": "10.10.10.5", "access_level": "NONE"},
+				Aliases:      []model.AliasInput{{Type: model.AliasIP, Value: "10.10.10.5"}},
+			},
+			{
+				Type:         model.NodeService,
+				CanonicalKey: "svc:host:10.10.10.5:tcp:80",
+				Label:        "10.10.10.5:80/tcp (http)",
+				Properties:   map[string]any{"port": 80, "proto": "tcp", "service": "http"},
+			},
+			{
+				Type:         model.NodeHost,
+				CanonicalKey: "host:10.10.99.9",
+				Label:        "10.10.99.9",
+				Properties:   map[string]any{"ip": "10.10.99.9", "access_level": "NONE"},
+				Aliases:      []model.AliasInput{{Type: model.AliasIP, Value: "10.10.99.9"}},
+			},
+			{
+				Type:         model.NodeService,
+				CanonicalKey: "svc:host:10.10.99.9:tcp:443",
+				Label:        "10.10.99.9:443/tcp (https)",
+				Properties:   map[string]any{"port": 443, "proto": "tcp", "service": "https"},
+			},
+		},
+		Edges: []model.EdgeInput{
+			{SourceKey: "host:10.10.10.5", TargetKey: "svc:host:10.10.10.5:tcp:80", Relation: model.RelExposes, Status: model.StatusDiscovered, Confidence: 95},
+			{SourceKey: "host:10.10.99.9", TargetKey: "svc:host:10.10.99.9:tcp:443", Relation: model.RelExposes, Status: model.StatusDiscovered, Confidence: 95},
+		},
+	}}, model.SourceMeta{ToolName: "nmap"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = st.Close()
+
+	reqs := []any{
+		map[string]any{
+			"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+			"params": map[string]any{
+				"name": "record_analyst_observation",
+				"arguments": map[string]any{
+					"action":          "set_guardrail",
+					"guardrail_key":   "out_of_scope",
+					"guardrail_value": "10.10.99.0/24",
+				},
+			},
+		},
+		map[string]any{
+			"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+			"params": map[string]any{
+				"name": "record_analyst_observation",
+				"arguments": map[string]any{
+					"action":     "add_intent",
+					"target":     "10.10.10.5",
+					"hypothesis": "Fuzz virtual hosts on port 80",
+					"priority":   "high",
+				},
+			},
+		},
+		map[string]any{
+			"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+			"params": map[string]any{
+				"name":      "find_coverage_gaps",
+				"arguments": map[string]any{},
+			},
+		},
+		map[string]any{
+			"jsonrpc": "2.0", "id": 4, "method": "tools/call",
+			"params": map[string]any{
+				"name":      "get_host_context",
+				"arguments": map[string]any{"target": "10.10.99.9"},
+			},
+		},
+	}
+
+	var inBuf, outBuf bytes.Buffer
+	for _, r := range reqs {
+		b, _ := json.Marshal(r)
+		inBuf.Write(b)
+		inBuf.WriteByte('\n')
+	}
+
+	srv := mcp.NewServer(mcp.Config{DefaultDBPath: dbPath})
+	if err := srv.Serve(context.Background(), &inBuf, &outBuf); err != nil {
+		t.Fatal(err)
+	}
+
+	resps := make(map[int]mcp.CallToolResult)
+	sc := bufio.NewScanner(&outBuf)
+	for sc.Scan() {
+		var ro rpcOut
+		if err := json.Unmarshal(sc.Bytes(), &ro); err != nil {
+			t.Fatal(err)
+		}
+		var ctr mcp.CallToolResult
+		if err := json.Unmarshal(ro.Result, &ctr); err != nil || ctr.IsError {
+			t.Fatalf("tool call id=%d failed: %+v", ro.ID, ctr)
+		}
+		resps[ro.ID] = ctr
+	}
+
+	// Έλεγχος ότι το find_coverage_gaps περιέχει pinned guardrails + active_intents ΚΑΙ εξαιρεί το 10.10.99.9!
+	gapsText := resps[3].Content[0].Text
+	if !strings.Contains(gapsText, "10.10.99.0/24") || !strings.Contains(gapsText, "Fuzz virtual hosts") {
+		t.Fatalf("expected pinned guardrails and active_intents in find_coverage_gaps: %s", gapsText)
+	}
+	if strings.Contains(gapsText, "10.10.99.9:443") {
+		t.Fatalf("out-of-scope service 10.10.99.9:443 must not appear in MCP untested_nodes: %s", gapsText)
+	}
+
+	// Έλεγχος ότι το get_host_context για τον 10.10.99.9 επιστρέφει `"out_of_scope":true`!
+	oosHostText := resps[4].Content[0].Text
+	if !strings.Contains(oosHostText, `"out_of_scope":true`) {
+		t.Fatalf("expected out_of_scope:true warning in get_host_context for 10.10.99.9: %s", oosHostText)
+	}
+}

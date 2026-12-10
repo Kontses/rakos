@@ -208,7 +208,7 @@ func TestDoctorDiagnosticsWatcherIgnoredCallbackAndUIHealth(t *testing.T) {
 	if err != nil {
 		t.Fatalf("UI handler error: %v", err)
 	}
-	req := httptest.NewRequest(http.MethodGet, "/api/health", nil)
+	req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:8484/api/health", nil)
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"status":"ok"`) {

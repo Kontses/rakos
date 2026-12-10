@@ -8,22 +8,27 @@ import (
 	"net"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/Kontses/rakos/internal/canon"
 	"github.com/Kontses/rakos/internal/model"
+	"github.com/Kontses/rakos/internal/store"
 )
 
-// RouteHop περιγράφει ένα επιμέρους βήμα (hop) σε μια αλυσίδα multi-hop pivoting.
+// RouteHop περιγράφει ένα επιμέρους βήμα (hop) σε μια αλυσίδα multi-hop pivoting,
+// διαχωρίζοντας τη μόνιμη τοπολογία (SUBNET -> VIA_HOST) από την εφήμερη υγεία του tunnel (TunnelStatus).
 type RouteHop struct {
-	HopNumber  int      `json:"hop_number"`
-	SubnetID   string   `json:"subnet_id"`
-	SubnetCIDR string   `json:"subnet_cidr"`
-	ViaHostID  string   `json:"via_host_id"`
-	ViaHost    string   `json:"via_host"`
-	ViaHostIPs []string `json:"via_host_ips,omitempty"`
-	Tool       string   `json:"tool,omitempty"`
-	Interface  string   `json:"interface,omitempty"`
-	ProxyURL   string   `json:"proxy_url,omitempty"`
+	HopNumber    int      `json:"hop_number"`
+	SubnetID     string   `json:"subnet_id"`
+	SubnetCIDR   string   `json:"subnet_cidr"`
+	ViaHostID    string   `json:"via_host_id"`
+	ViaHost      string   `json:"via_host"`
+	ViaHostIPs   []string `json:"via_host_ips,omitempty"`
+	Tool         string   `json:"tool,omitempty"`
+	Interface    string   `json:"interface,omitempty"`
+	ProxyURL     string   `json:"proxy_url,omitempty"`
+	TunnelStatus string   `json:"tunnel_status,omitempty"` // "UP", "DOWN", ή "TOPOLOGY_ONLY"
+	TunnelDetail string   `json:"tunnel_detail,omitempty"`
 }
 
 // RoutePlan περιγράφει την πλήρη διαδρομή από τον Attacker μέχρι μια εσωτερική IP (ακόμα και 3+ pivots βαθιά).
@@ -34,6 +39,7 @@ type RoutePlan struct {
 	Hops               []RouteHop `json:"hops,omitempty"`
 	ChainSummary       string     `json:"chain_summary"`
 	ProxychainsEntries []string   `json:"proxychains_entries,omitempty"`
+	TunnelWarnings     []string   `json:"tunnel_warnings,omitempty"`
 	RecommendedNmap    string     `json:"recommended_nmap"`
 	RecommendedNXC     string     `json:"recommended_nxc"`
 }
@@ -186,17 +192,23 @@ func (e *Engine) ResolveRouteToTarget(ctx context.Context, targetRef string) (Ro
 
 	// Αναστροφή ώστε το Hop 1 να είναι το πρώτο pivot μετά το Kali και το Hop N το τελικό subnet του στόχου
 	hops := make([]RouteHop, len(reverseHops))
+	var tunnelWarnings []string
 	for i := range reverseHops {
 		h := reverseHops[len(reverseHops)-1-i]
 		h.HopNumber = i + 1
+		h.TunnelStatus, h.TunnelDetail = CheckTunnelHealth(h.Interface, h.ProxyURL)
+		if h.TunnelStatus == "DOWN" {
+			tunnelWarnings = append(tunnelWarnings, fmt.Sprintf("Hop #%d (%s via %s): %s", h.HopNumber, h.SubnetCIDR, h.ViaHost, h.TunnelDetail))
+		}
 		hops[i] = h
 	}
 
 	plan := RoutePlan{
-		Target:   trimmed,
-		TargetIP: targetIP,
-		Direct:   len(hops) == 0,
-		Hops:     hops,
+		Target:         trimmed,
+		TargetIP:       targetIP,
+		Direct:         len(hops) == 0,
+		Hops:           hops,
+		TunnelWarnings: tunnelWarnings,
 	}
 
 	if len(hops) == 0 {
@@ -351,4 +363,130 @@ func formatProxychainsLine(proxyURL string) string {
 		return ""
 	}
 	return fmt.Sprintf("%s %s %s", proto, host, port)
+}
+
+// CheckTunnelHealth ελέγχει δυναμικά (σε πραγματικό χρόνο) αν το εφήμερο κανάλι ενός pivot
+// (local TUN/Ligolo interface ή SOCKS/HTTP listener) είναι ενεργό ("UP"), νεκρό ("DOWN")
+// ή αν έχει καταγραφεί μόνο η μόνιμη τοπολογία δικτύου ("TOPOLOGY_ONLY").
+func CheckTunnelHealth(ifaceName, proxyURL string) (status string, detail string) {
+	cleanIf := strings.TrimSpace(ifaceName)
+	cleanProxy := strings.TrimSpace(proxyURL)
+	if cleanIf == "" && cleanProxy == "" {
+		return "TOPOLOGY_ONLY", "known internal subnet route (no ephemeral tunnel bound)"
+	}
+
+	if cleanIf != "" {
+		iface, err := net.InterfaceByName(cleanIf)
+		if err != nil || iface == nil {
+			return "DOWN", fmt.Sprintf("tunnel interface %q not present on host", cleanIf)
+		}
+		if iface.Flags&net.FlagUp == 0 {
+			return "DOWN", fmt.Sprintf("tunnel interface %q is DOWN", cleanIf)
+		}
+	}
+
+	if cleanProxy != "" {
+		hostPort := extractHostPortFromProxy(cleanProxy)
+		if hostPort == "" {
+			return "DOWN", fmt.Sprintf("invalid proxy endpoint %q", cleanProxy)
+		}
+		conn, err := net.DialTimeout("tcp", hostPort, 80*time.Millisecond)
+		if err != nil {
+			return "DOWN", fmt.Sprintf("proxy listener %s is unreachable", hostPort)
+		}
+		_ = conn.Close()
+	}
+
+	var parts []string
+	if cleanIf != "" {
+		parts = append(parts, "iface:"+cleanIf)
+	}
+	if cleanProxy != "" {
+		parts = append(parts, cleanProxy)
+	}
+	return "UP", strings.Join(parts, " + ") + " active"
+}
+
+func extractHostPortFromProxy(proxyURL string) string {
+	raw := strings.TrimSpace(proxyURL)
+	if idx := strings.Index(raw, "://"); idx > 0 {
+		raw = raw[idx+3:]
+	}
+	if idx := strings.IndexByte(raw, '/'); idx >= 0 {
+		raw = raw[:idx]
+	}
+	if _, _, err := net.SplitHostPort(raw); err == nil {
+		return raw
+	}
+	return ""
+}
+
+// EnrichPivotRoutesWithHealth εμπλουτίζει τις γραμμές του v_pivots με ζωντανή κατάσταση tunnel (UP / DOWN / TOPOLOGY_ONLY).
+func EnrichPivotRoutesWithHealth(rows []store.PivotRouteRow) []store.PivotRouteRow {
+	for i := range rows {
+		rows[i].TunnelStatus, rows[i].TunnelDetail = CheckTunnelHealth(rows[i].TunnelIface, rows[i].ProxyURL)
+	}
+	return rows
+}
+
+// ClearPivotTunnelSession καθαρίζει τις εφήμερες παραμέτρους συνεδρίας (interface, proxy, tool) από τις ακμές REACHABLE_VIA
+// (για ένα συγκεκριμένο CIDR ή για όλα αν cidrOrAll == "" / "all"), διατηρώντας ανέπαφη τη μόνιμη τοπολογία SUBNET -> HOST!
+func (e *Engine) ClearPivotTunnelSession(ctx context.Context, cidrOrAll string) (int, error) {
+	targetCIDR := strings.TrimSpace(cidrOrAll)
+	clearAll := targetCIDR == "" || strings.EqualFold(targetCIDR, "all") || strings.EqualFold(targetCIDR, "--all")
+	if !clearAll {
+		if _, ipNet, err := net.ParseCIDR(targetCIDR); err == nil && ipNet != nil {
+			targetCIDR = ipNet.String()
+		}
+	}
+
+	rows, err := e.store.DB().QueryContext(ctx, `
+		SELECT er.id, sub.label, er.properties_json
+		FROM edges er
+		JOIN nodes sub ON sub.id = er.source_id AND sub.type = 'SUBNET'
+		WHERE er.relation_type = 'REACHABLE_VIA'
+	`)
+	if err != nil {
+		return 0, err
+	}
+	type edgePatch struct {
+		id    string
+		props string
+	}
+	var patches []edgePatch
+	for rows.Next() {
+		var eid, cidr, rawProps string
+		if rows.Scan(&eid, &cidr, &rawProps) != nil {
+			continue
+		}
+		if !clearAll && !strings.EqualFold(cidr, targetCIDR) {
+			continue
+		}
+		var m map[string]any
+		_ = json.Unmarshal([]byte(rawProps), &m)
+		if m == nil {
+			continue
+		}
+		_, hasIf := m["interface"]
+		_, hasPx := m["proxy"]
+		_, hasTl := m["tool"]
+		if !hasIf && !hasPx && !hasTl {
+			continue
+		}
+		delete(m, "interface")
+		delete(m, "proxy")
+		delete(m, "tool")
+		enc, _ := json.Marshal(m)
+		patches = append(patches, edgePatch{id: eid, props: string(enc)})
+	}
+	rows.Close()
+
+	now := time.Now().UTC().Format(time.RFC3339)
+	updated := 0
+	for _, p := range patches {
+		if _, uErr := e.store.DB().ExecContext(ctx, `UPDATE edges SET properties_json = ?, last_seen = ? WHERE id = ?`, p.props, now, p.id); uErr == nil {
+			updated++
+		}
+	}
+	return updated, nil
 }

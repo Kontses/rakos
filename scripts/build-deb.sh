@@ -4,7 +4,7 @@
 # Example: ./scripts/build-deb.sh 1.0.0 amd64
 set -euo pipefail
 
-RAW_VERSION="${1:-1.0.1}"
+RAW_VERSION="${1:-1.1.0}"
 DEB_VERSION="${RAW_VERSION#v}"
 DEB_ARCH="${2:-amd64}"
 

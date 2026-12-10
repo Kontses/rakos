@@ -379,6 +379,7 @@ func (a *App) cmdPivots(ctx context.Context, dbPath string, args []string) error
 	if err != nil {
 		return err
 	}
+	pivots = engine.EnrichPivotRoutesWithHealth(pivots)
 	if *asJSON {
 		return writeJSON(a.Out, pivots)
 	}
@@ -388,7 +389,7 @@ func (a *App) cmdPivots(ctx context.Context, dbPath string, args []string) error
 	}
 
 	tw := tabwriter.NewWriter(a.Out, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "SUBNET_ID\tCIDR\tVIA_HOST\tHOPS\tTOOL\tINTERFACE\tPROXY\tHOSTS_COUNT")
+	fmt.Fprintln(tw, "SUBNET_ID\tCIDR\tVIA_HOST\tHOPS\tTOOL\tINTERFACE\tPROXY\tTUNNEL_STATUS\tHOSTS_COUNT")
 	for _, p := range pivots {
 		hopDepth := 1
 		if sampleIP := sampleProbeIPForCIDR(p.CIDR); sampleIP != "" {
@@ -396,9 +397,9 @@ func (a *App) cmdPivots(ctx context.Context, dbPath string, args []string) error
 				hopDepth = len(plan.Hops)
 			}
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%s\t%s\t%s\t%d\n",
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%s\t%s\t%s\t%s\t%d\n",
 			p.SubnetID, p.CIDR, dashIfEmpty(p.ViaHost), hopDepth, dashIfEmpty(p.PivotTool),
-			dashIfEmpty(p.TunnelIface), dashIfEmpty(p.ProxyURL), p.HostsInSubnet)
+			dashIfEmpty(p.TunnelIface), dashIfEmpty(p.ProxyURL), dashIfEmpty(p.TunnelStatus), p.HostsInSubnet)
 	}
 	return tw.Flush()
 }

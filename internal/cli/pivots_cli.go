@@ -99,18 +99,25 @@ func (a *App) cmdRoute(ctx context.Context, dbPath string, args []string) error 
 	if len(plan.Hops) > 0 {
 		fmt.Fprintln(a.Out, "\nMulti-Hop Pivot Breakdown:")
 		tw := tabwriter.NewWriter(a.Out, 0, 0, 2, ' ', 0)
-		fmt.Fprintln(tw, "  HOP\tSUBNET\tVIA_HOST\tDUAL_HOMED_IPS\tTOOL\tTUNNEL_OR_PROXY")
+		fmt.Fprintln(tw, "  HOP\tSUBNET\tVIA_HOST\tDUAL_HOMED_IPS\tTOOL\tTUNNEL_OR_PROXY\tSTATUS")
 		for _, h := range plan.Hops {
 			tunOrProxy := h.Interface
 			if tunOrProxy == "" {
 				tunOrProxy = h.ProxyURL
 			}
-			fmt.Fprintf(tw, "  #%d\t%s\t%s\t%s\t%s\t%s\n",
+			fmt.Fprintf(tw, "  #%d\t%s\t%s\t%s\t%s\t%s\t%s\n",
 				h.HopNumber, h.SubnetCIDR, h.ViaHost,
 				dashIfEmpty(strings.Join(h.ViaHostIPs, ",")),
-				dashIfEmpty(h.Tool), dashIfEmpty(tunOrProxy))
+				dashIfEmpty(h.Tool), dashIfEmpty(tunOrProxy), dashIfEmpty(h.TunnelStatus))
 		}
 		_ = tw.Flush()
+	}
+
+	if len(plan.TunnelWarnings) > 0 {
+		fmt.Fprintln(a.Out, "\n[!] Stale / Dead Ephemeral Tunnel Warning:")
+		for _, w := range plan.TunnelWarnings {
+			fmt.Fprintf(a.Out, "  ! %s\n", w)
+		}
 	}
 
 	if len(plan.ProxychainsEntries) > 0 {
@@ -126,7 +133,7 @@ func (a *App) cmdRoute(ctx context.Context, dbPath string, args []string) error 
 	return nil
 }
 
-// cmdPivotDispatcher διαχειρίζεται το `rakos pivot <scan|add|list|route>`.
+// cmdPivotDispatcher διαχειρίζεται το `rakos pivot <scan|add|list|route|clear-tunnel>`.
 func (a *App) cmdPivotDispatcher(ctx context.Context, dbPath string, args []string) error {
 	if len(args) == 0 || args[0] == "list" {
 		return a.cmdPivots(ctx, dbPath, args[minInt(len(args), 1):])
@@ -138,9 +145,30 @@ func (a *App) cmdPivotDispatcher(ctx context.Context, dbPath string, args []stri
 		return a.cmdAddPivot(ctx, dbPath, args[1:])
 	case "route":
 		return a.cmdRoute(ctx, dbPath, args[1:])
+	case "clear-tunnel", "clear-session", "down":
+		return a.cmdPivotClearTunnel(ctx, dbPath, args[1:])
 	default:
-		return fmt.Errorf("unknown pivot subcommand %q (available: scan, add, list, route)", args[0])
+		return fmt.Errorf("unknown pivot subcommand %q (available: scan, add, list, route, clear-tunnel)", args[0])
 	}
+}
+
+func (a *App) cmdPivotClearTunnel(ctx context.Context, dbPath string, args []string) error {
+	target := "all"
+	if len(args) > 0 && strings.TrimSpace(args[0]) != "" {
+		target = strings.TrimSpace(args[0])
+	}
+	st, eng, err := openEngine(dbPath)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+
+	cleared, err := eng.ClearPivotTunnelSession(ctx, target)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(a.Out, "Cleared ephemeral tunnel bindings on %d pivot route(s) (permanent subnet topology preserved).\n", cleared)
+	return nil
 }
 
 // cmdPivotScan εκτελεί είτε τοπική ανίχνευση tunnel interfaces & proxychains SOCKS health,

@@ -58,22 +58,15 @@ func (a *App) cmdUpdate(ctx context.Context, args []string) error {
 		return a.checkRemoteStatus(ctx)
 	}
 
-	// If Rakos was installed via APT/dpkg (/usr/bin/rakos), delegate upgrades cleanly to apt-get
-	// so package manager metadata and checksums stay consistent.
-	if !*fromRelease && runtime.GOOS == "linux" && isManagedByDpkg() {
-		fmt.Fprintln(a.Out, "[*] Detected APT/dpkg package installation — upgrading via apt-get...")
-		updCmd := exec.CommandContext(ctx, "sudo", "apt-get", "update")
-		updCmd.Stdin = os.Stdin
-		updCmd.Stdout = a.Out
-		updCmd.Stderr = a.Err
-		if err := updCmd.Run(); err != nil {
-			return fmt.Errorf("apt-get update failed: %w", err)
-		}
-		upgCmd := exec.CommandContext(ctx, "sudo", "apt-get", "install", "--only-upgrade", "-y", "rakos")
-		upgCmd.Stdin = os.Stdin
-		upgCmd.Stdout = a.Out
-		upgCmd.Stderr = a.Err
-		return upgCmd.Run()
+	// Αν το Rakos εγκαταστάθηκε μέσω APT/dpkg (π.χ. /usr/bin/rakos), αρνούμαστε οποιαδήποτε
+	// αυτο-αντικατάσταση binary (ακόμη και με --release) ώστε να μην αλλοιώνεται ποτέ το dpkg state
+	// ούτε να δημιουργούνται διπλά binaries στο $PATH.
+	if runtime.GOOS == "linux" && isManagedBySystemPackageManager() {
+		fmt.Fprintln(a.Out, "[!] This Rakos binary is managed by APT / dpkg (/usr/bin/rakos).")
+		fmt.Fprintln(a.Out, "    Self-updating over a package-managed binary is disabled to keep dpkg state clean.")
+		fmt.Fprintln(a.Out, "    Upgrade safely using APT:")
+		fmt.Fprintln(a.Out, "      sudo apt update && sudo apt install --only-upgrade rakos")
+		return nil
 	}
 
 	if *fromRelease {
@@ -345,16 +338,26 @@ func copyBinary(src, dst string) error {
 	return os.Rename(tmpDst, dst)
 }
 
-func isManagedByDpkg() bool {
-	if _, err := exec.LookPath("dpkg"); err != nil {
-		return false
-	}
+// IsPackageManagedBinaryPath επιστρέφει true αν το εκτελέσιμο βρίσκεται σε διαδρομή συστήματος (/usr/bin/)
+// που ανήκει σε package manager (APT/dpkg) αντί για /usr/local/bin ή ~/.local/bin.
+func IsPackageManagedBinaryPath(exePath string) bool {
+	clean := filepath.ToSlash(filepath.Clean(strings.TrimSpace(exePath)))
+	return clean == "/usr/bin/rakos" || strings.HasPrefix(clean, "/usr/bin/")
+}
+
+func isManagedBySystemPackageManager() bool {
 	exePath, err := os.Executable()
 	if err != nil {
 		return false
 	}
 	if resolved, err := filepath.EvalSymlinks(exePath); err == nil {
 		exePath = resolved
+	}
+	if IsPackageManagedBinaryPath(exePath) {
+		return true
+	}
+	if _, err := exec.LookPath("dpkg"); err != nil {
+		return false
 	}
 	return exec.Command("dpkg", "-S", exePath).Run() == nil
 }

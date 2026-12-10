@@ -104,10 +104,16 @@ type bucketData struct {
 }
 
 // LooksLikeS3 ελέγχει ντετερμινιστικά αν το περιεχόμενο (και το προαιρετικό command context)
-// αντιστοιχεί σε έξοδο AWS CLI S3, S3API JSON, S3 XML (ListBucketResult) ή LocalStack S3 health.
+// αντιστοιχεί σε έξοδο S3-Compatible Object Storage (S3 XML ListBucketResult, MinIO, LocalStack,
+// ή ρητά scoped s3/s3api εντολή με --endpoint-url ή --no-sign-request).
+// Απορρίπτει unscoped προσωπικές/εταιρικές κλήσεις `aws s3` χωρίς --endpoint-url / --no-sign-request.
 func LooksLikeS3(raw []byte, cmdLine string) (isComplete bool, matched bool) {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 {
+		return false, false
+	}
+
+	if isUnscopedCloudAWSCommand(cmdLine) {
 		return false, false
 	}
 
@@ -189,13 +195,16 @@ func LooksLikeS3(raw []byte, cmdLine string) (isComplete bool, matched bool) {
 	return false, false
 }
 
-// Parse μετατρέπει εξόδους S3 / AWS CLI / LocalStack σε GraphMutations (Ontology v2),
-// μοντελοποιώντας κάθε bucket ως 1 κόμβο ENDPOINT (resource_type="s3_bucket") με bounded sample_objects
-// ώστε να μην προκαλείται ποτέ Graph Bloat από χιλιάδες αρχεία.
+// Parse μετατρέπει εξόδους S3-Compatible Object Storage (S3 XML / MinIO / LocalStack / scoped s3 CLI)
+// σε GraphMutations (Ontology v2), μοντελοποιώντας κάθε bucket ως 1 κόμβο ENDPOINT (resource_type="s3_bucket")
+// με bounded sample_objects ώστε να μην προκαλείται ποτέ Graph Bloat από χιλιάδες αρχεία.
 func Parse(raw []byte, meta model.SourceMeta) ([]model.GraphMutation, error) {
+	if isUnscopedCloudAWSCommand(meta.CommandLine) {
+		return nil, errors.New("skipping unscoped AWS CLI command without --endpoint-url or --no-sign-request")
+	}
 	complete, matched := LooksLikeS3(raw, meta.CommandLine)
 	if !matched {
-		return nil, errors.New("not a recognized S3 / AWS CLI output")
+		return nil, errors.New("not a recognized S3-compatible storage output")
 	}
 	if !complete {
 		return nil, errors.New("incomplete S3 XML/JSON output")
@@ -387,8 +396,19 @@ func Parse(raw []byte, meta model.SourceMeta) ([]model.GraphMutation, error) {
 	addedNodes := make(map[string]bool)
 	addedEdges := make(map[string]bool)
 
-	// Καθορισμός του S3 Endpoint (HOST ή VHOST + SERVICE)
-	svcKey, hostLabel := emitS3ServiceEndpoint(&mut, addedNodes, addedEdges, cmdCtx)
+	// Ταξινόμηση ονομάτων buckets για 100% ντετερμινιστικό output
+	bucketNames := make([]string, 0, len(buckets))
+	for k := range buckets {
+		bucketNames = append(bucketNames, k)
+	}
+	sort.Strings(bucketNames)
+
+	// Καθορισμός του S3-Compatible Endpoint (HOST ή VHOST + SERVICE) χωρίς τυφλό fallback σε s3.amazonaws.com
+	firstBucketHint := ""
+	if len(bucketNames) > 0 {
+		firstBucketHint = bucketNames[0]
+	}
+	svcKey, hostLabel := emitS3ServiceEndpoint(&mut, addedNodes, addedEdges, cmdCtx, firstBucketHint)
 
 	if cmdCtx.isLocalStack {
 		fKey := canon.FindingKey(svcKey, "localstack-s3-exposed")
@@ -414,13 +434,6 @@ func Parse(raw []byte, meta model.SourceMeta) ([]model.GraphMutation, error) {
 			})
 		}
 	}
-
-	// Ταξινόμηση ονομάτων buckets για 100% ντετερμινιστικό output
-	bucketNames := make([]string, 0, len(buckets))
-	for k := range buckets {
-		bucketNames = append(bucketNames, k)
-	}
-	sort.Strings(bucketNames)
 
 	for _, bName := range bucketNames {
 		b := buckets[bName]
@@ -636,14 +649,27 @@ func emitS3ServiceEndpoint(
 	addedNodes map[string]bool,
 	addedEdges map[string]bool,
 	ctx commandContext,
+	fallbackBucket string,
 ) (svcKey string, hostLabel string) {
 	host := ctx.endpointHost
 	scheme := ctx.endpointScheme
 	port := ctx.endpointPort
 	if host == "" {
-		host = "s3.amazonaws.com"
-		scheme = "https"
-		port = 443
+		// Αν δεν δόθηκε ρητό --endpoint-url (π.χ. offline S3 XML αρχείο ή s3://domain.htb --no-sign-request),
+		// αποφεύγουμε τη δημιουργία πλασματικού κόμβου s3.amazonaws.com!
+		cand := strings.TrimSpace(ctx.targetBucket)
+		if cand == "" {
+			cand = strings.TrimSpace(fallbackBucket)
+		}
+		if cand != "" && strings.Contains(cand, ".") {
+			host = cand
+		} else if cand != "" {
+			host = cand + ".s3.local"
+		} else {
+			host = "s3-storage.local"
+		}
+		scheme = "http"
+		port = 80
 	}
 
 	svcName := scheme
@@ -670,7 +696,7 @@ func emitS3ServiceEndpoint(
 			"port":    port,
 			"proto":   "tcp",
 			"service": svcName,
-			"product": "S3 Object Storage",
+			"product": "S3-Compatible Object Storage",
 		}
 		if ctx.isLocalStack {
 			svcProps["product"] = "LocalStack S3"
@@ -712,7 +738,7 @@ func emitS3ServiceEndpoint(
 		"port":    port,
 		"proto":   "tcp",
 		"service": svcName,
-		"product": "S3 Object Storage",
+		"product": "S3-Compatible Object Storage",
 	}
 	if ctx.isLocalStack {
 		svcProps["product"] = "LocalStack S3"
@@ -734,6 +760,29 @@ func emitS3ServiceEndpoint(
 		Confidence: 90,
 	})
 	return svcKey, hostLabel
+}
+
+// isUnscopedCloudAWSCommand ανιχνεύει κλήσεις `aws s3` / `aws s3api` που ΔΕΝ έχουν `--endpoint-url`
+// (π.χ. MinIO / LocalStack / on-prem VHost) και ΔΕΝ είναι `--no-sign-request` (anonymous bucket test),
+// ώστε να μην εισάγονται ποτέ κατά λάθος προσωπικοί ή εταιρικοί λογαριασμοί AWS στο engagement.db.
+func isUnscopedCloudAWSCommand(cmdLine string) bool {
+	trimmed := strings.TrimSpace(cmdLine)
+	if trimmed == "" || !isAWSCommand(trimmed) {
+		return false
+	}
+	// Το `awslocal` στοχεύει πάντα LocalStack, άρα επιτρέπεται.
+	for _, tok := range splitCommandTokens(trimmed) {
+		base := strings.ToLower(path.Base(strings.ReplaceAll(tok, `\`, "/")))
+		base = strings.TrimSuffix(base, ".exe")
+		if base == "awslocal" {
+			return false
+		}
+	}
+	lower := strings.ToLower(trimmed)
+	if strings.Contains(lower, "--endpoint-url") || strings.Contains(lower, "--no-sign-request") {
+		return false
+	}
+	return true
 }
 
 func isAWSCommand(cmdLine string) bool {

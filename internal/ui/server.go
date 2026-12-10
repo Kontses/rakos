@@ -2,14 +2,18 @@ package ui
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/subtle"
 	"embed"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -26,6 +30,10 @@ var embeddedStatic embed.FS
 
 var safeFilenameRegex = regexp.MustCompile(`[^a-zA-Z0-9._-]+`)
 
+// TokenHeaderName είναι η HTTP κεφαλίδα συνεδρίας που απαιτείται σε όλα τα /api/* endpoints
+// (εκτός του read-only /api/health) για προστασία από CSRF και cross-origin επιθέσεις.
+const TokenHeaderName = "X-Rakos-Token"
+
 // Config configures the optional local Web UI Server for Rakos.
 type Config struct {
 	Addr              string // e.g., "127.0.0.1:8484" (strictly localhost by default)
@@ -35,7 +43,9 @@ type Config struct {
 
 // Server exposes the visual Query-First Graph UI backed by engagement.db.
 type Server struct {
-	cfg Config
+	cfg          Config
+	sessionToken string
+	allowedHost  string
 }
 
 // NewServer creates a new UI Server without binding to the network until explicitly started.
@@ -46,7 +56,28 @@ func NewServer(cfg Config) *Server {
 	if strings.TrimSpace(cfg.DBPath) == "" {
 		cfg.DBPath = "engagement.db"
 	}
-	return &Server{cfg: cfg}
+	allowedHost := cfg.Addr
+	if h, _, err := net.SplitHostPort(cfg.Addr); err == nil && h != "" {
+		allowedHost = h
+	}
+	return &Server{
+		cfg:          cfg,
+		sessionToken: generateSessionToken(),
+		allowedHost:  strings.ToLower(strings.Trim(allowedHost, "[]")),
+	}
+}
+
+// SessionToken επιστρέφει το τυχαίο 256-bit token συνεδρίας (χρήσιμο και σε unit tests με httptest).
+func (s *Server) SessionToken() string {
+	return s.sessionToken
+}
+
+func generateSessionToken() string {
+	var b [32]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return fmt.Sprintf("fallback-%d", time.Now().UnixNano())
+	}
+	return hex.EncodeToString(b[:])
 }
 
 // Handler returns the http.Handler (also useful for fast unit testing with httptest).
@@ -55,6 +86,13 @@ func (s *Server) Handler() (http.Handler, error) {
 	if err != nil {
 		return nil, err
 	}
+	rawIndex, err := fs.ReadFile(subFS, "index.html")
+	if err != nil {
+		return nil, err
+	}
+	metaTag := fmt.Sprintf("  <meta name=\"rakos-csrf-token\" content=%q />\n</head>", s.sessionToken)
+	tokenizedIndex := []byte(strings.Replace(string(rawIndex), "</head>", metaTag, 1))
+	staticServer := http.FileServer(http.FS(subFS))
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/health", s.handleHealth)
@@ -68,9 +106,78 @@ func (s *Server) Handler() (http.Handler, error) {
 	mux.HandleFunc("/api/node", s.handleNodeDetail)
 	mux.HandleFunc("/api/triage", s.handleTriage)
 	mux.HandleFunc("/api/save-evidence", s.handleSaveEvidence)
-	mux.Handle("/", http.FileServer(http.FS(subFS)))
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/" || r.URL.Path == "/index.html" {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.Header().Set("Cache-Control", "no-store")
+			_, _ = w.Write(tokenizedIndex)
+			return
+		}
+		staticServer.ServeHTTP(w, r)
+	})
 
-	return mux, nil
+	return s.securityMiddleware(mux), nil
+}
+
+// securityMiddleware θωρακίζει τον τοπικό UI server απέναντι σε DNS Rebinding, CSRF και cross-origin exfiltration.
+func (s *Server) securityMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Βασικές κεφαλίδες απομόνωσης browser
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'")
+
+		// 1. Προστασία DNS Rebinding: επιτρέπονται μόνο loopback/configured Host headers
+		if !s.isAllowedHostHeader(r.Host) {
+			writeErr(w, http.StatusForbidden, errors.New("forbidden Host header (DNS rebinding protection)"))
+			return
+		}
+
+		// 2. Έλεγχος browser Fetch Metadata (Sec-Fetch-Site) & Origin header
+		if sfs := strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site"))); sfs != "" {
+			if sfs != "same-origin" && sfs != "none" {
+				writeErr(w, http.StatusForbidden, errors.New("cross-site request blocked by Sec-Fetch-Site policy"))
+				return
+			}
+		}
+		if origin := strings.TrimSpace(r.Header.Get("Origin")); origin != "" {
+			u, err := url.Parse(origin)
+			if err != nil || !strings.EqualFold(u.Host, r.Host) {
+				writeErr(w, http.StatusForbidden, errors.New("cross-origin request blocked"))
+				return
+			}
+		}
+
+		// 3. Απαίτηση του per-session X-Rakos-Token σε όλα τα /api/* endpoints (εκτός του /api/health)
+		if strings.HasPrefix(r.URL.Path, "/api/") && r.URL.Path != "/api/health" {
+			gotToken := strings.TrimSpace(r.Header.Get(TokenHeaderName))
+			if subtle.ConstantTimeCompare([]byte(gotToken), []byte(s.sessionToken)) != 1 {
+				writeErr(w, http.StatusForbidden, errors.New("missing or invalid X-Rakos-Token session header"))
+				return
+			}
+		}
+
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) isAllowedHostHeader(rawHost string) bool {
+	h := strings.TrimSpace(rawHost)
+	if h == "" {
+		return false
+	}
+	if parsedHost, _, err := net.SplitHostPort(h); err == nil {
+		h = parsedHost
+	}
+	h = strings.ToLower(strings.Trim(h, "[]"))
+	switch h {
+	case "127.0.0.1", "localhost", "::1":
+		return true
+	}
+	if s.allowedHost != "" && s.allowedHost != "0.0.0.0" && s.allowedHost != "::" && h == s.allowedHost {
+		return true
+	}
+	return false
 }
 
 // ListenAndServe starts the local HTTP server and shuts down cleanly when ctx is canceled (Ctrl+C).

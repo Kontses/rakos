@@ -1,6 +1,6 @@
-.TH RAKOS 1 "December 2026" "Rakos v1.0.1" "User Commands"
+.TH RAKOS 1 "December 2026" "Rakos v1.1.0" "User Commands"
 .SH NAME
-rakos \- local-first graph state and context engine for penetration testing
+rakos \- local-first graph state and cognitive context engine for penetration testing
 .SH SYNOPSIS
 .B rakos
 [\fB\-\-db\fR \fIpath\fR]
@@ -8,34 +8,46 @@ rakos \- local-first graph state and context engine for penetration testing
 [\fIoptions\fR]
 .SH DESCRIPTION
 .B Rakos
-is a single-binary, local-first property-graph state and context engine for security assessments and penetration tests.
-It passively ingests structured tool outputs into a portable SQLite WAL database (\fBengagement.db\fR), correlates hosts, virtual hosts, internal subnets, credentials, and findings without LLM hallucinations, and exposes both an MCP server for AI agents and an optional offline Graph UI.
-.SH METHODOLOGY (3-TIER INGESTION)
+is a single-binary, local-first property-graph state and cognitive context engine for Network, Web, and Active Directory security assessments.
+It captures explicit tool executions (\fBrakos run\fR / \fBrk\fR) and passively ingests structured tool outputs into a portable \fB0600\fR SQLite WAL database (\fBengagement.db\fR), tracks pinned scope/RoE guardrails and active analyst hypotheses (\fBIntents\fR), verifies live multi-hop tunnel health, and exposes an MCP server for AI agents alongside a CSRF/DNS-rebinding-hardened localhost Graph UI.
+.SH METHODOLOGY
 .TP
-.B Tier 1 (Auto-Ingest)
-Deterministic parsers for Nmap XML (\fB\-oA\fR / \fB\-oX\fR) and text/gnmap, ffuf JSON (\fB\-of json\fR), Gobuster (\fBvhost\fR/\fBdir\fR/\fBdns\fR), Nuclei JSONL (\fB\-jsonl\fR), NetExec logs & scoped SQLite databases, AWS S3 / S3API / S3 XML / LocalStack, Impacket secretsdump, Certipy ADCS JSON, and Hashcat/John potfiles (automatic O(1) hash-to-cleartext upgrade).
+.B Cognitive Core (Guardrails, Intents & Resume)
+Pin engagement scope and Rules of Engagement (\fBrakos guardrail\fR), track active investigation hypotheses (\fBrakos intent\fR), and generate instant 1-screen session handoffs (\fBrakos resume\fR). Out-of-scope CIDRs, IPs, and FQDNs are deterministically excluded from coverage gaps and pinned to every MCP response.
 .TP
-.B Tier 2 (Micro-CLI)
-Fast one-line commands (\fBrakos add\fR) for identities, secrets, shell access levels, virtual hosts (\fBvhost\fR), verified findings (\fBfinding\fR), internal 127.0.0.1 ports, and Ligolo/Chisel/SOCKS pivot routes, plus \fBrakos host rm\fR for pruning stale hosts.
+.B Tier 1 (Deterministic Ingest)
+Pure parsers for Nmap XML (\fB\-oA\fR / \fB\-oX\fR) and text/gnmap, ffuf JSON (\fB\-of json\fR), Gobuster (\fBvhost\fR/\fBdir\fR/\fBdns\fR), Nuclei JSONL (\fB\-jsonl\fR), NetExec logs & scoped SQLite databases, S3-Compatible Object Storage (S3 XML / MinIO / LocalStack), Impacket secretsdump, Certipy ADCS JSON, and Hashcat/John potfiles (automatic O(1) hash-to-cleartext upgrade).
 .TP
-.B Tier 3 (Raw Artifacts & Promotion)
-Attach raw files such as LinPEAS, WinPEAS, configs, or flags with SHA-256 provenance (\fBrakos attach\fR) and promote confirmed vectors into verified findings (\fBrakos promote\fR).
+.B Tier 2 (Micro-CLI & Live Multi-Hop Pivots)
+Fast one-line commands (\fBrakos add\fR) for identities, secrets, shell access levels, virtual hosts (\fBvhost\fR), verified findings (\fBfinding\fR), internal 127.0.0.1 ports, and Ligolo/Chisel/SOCKS pivot routes with dynamic \fBUP\fR/\fBDOWN\fR tunnel health checks (\fBrakos pivot\fR / \fBrakos route\fR).
+.TP
+.B Tier 3 (Raw Artifacts & Review Queue)
+Review high-confidence extracted flags, SSH keys, secrets, and shell transcripts via \fBrakos suggest\fR/\fBaccept\fR/\fBreject\fR, attach raw files with SHA-256 provenance (\fBrakos attach\fR), and promote confirmed vectors into verified findings (\fBrakos promote\fR).
 .SH COMMANDS
 .TP
-.B init [\fIdir\fR] [\-\-agy] [\-\-no\-notes]
-Initialize engagement workspace (\fBrecon/\fR, \fBexploits/\fR, \fBloot/\fR, \fBevidence/\fR), structured \fBnotes.md\fR template, \fBengagement.db\fR, and optional Antigravity AI skill.
+.B resume [\-\-json]
+Print a 1-screen engagement handoff briefing: pinned guardrails, compromised hosts, live pivot tunnel health (\fBUP\fR/\fBDOWN\fR), active intents, recent activity, and top in-scope gaps.
 .TP
-.B shell [zsh|bash|powershell] [\-\-wrap]
-Emit shell integration functions (\fBmktarget\fR, \fBsettarget\fR, \fBlstargets\fR, \fBcltarget\fR, \fBrk\fR) and tab-completions. Pass \fB\-\-wrap\fR to transparently wrap \fBnmap\fR, \fBffuf\fR, \fBnuclei\fR, and \fBnxc\fR inside active workspaces.
+.B guardrail [list | set | rm \fIkey\fR | clear] [\-\-in\-scope \fI...\fR] [\-\-out\-of\-scope \fI...\fR] [\-\-lockout \fI...\fR] [\-\-rate\-limit \fI...\fR] [\-\-rules \fI...\fR]
+Pin Rules of Engagement and scope boundaries inside \fBengagement.db\fR (enforced in \fBgaps\fR and pinned at the top of MCP responses).
+.TP
+.B intent [list [\-\-all] | add \fI"hypothesis"\fR [\-\-target \fIIP\fR] | done \fIid\fR [\-\-promote] | block \fIid\fR | drop \fIid\fR]
+Track active analyst hypotheses linked to graph nodes. Pass \fB\-\-promote\fR on \fBdone\fR to convert a proven hypothesis directly into a \fBVERIFIED\fR finding.
+.TP
+.B init [\fIdir\fR] [\-\-agy] [\-\-no\-notes]
+Initialize engagement workspace (\fBrecon/\fR, \fBexploits/\fR, \fB0700 loot/\fR, \fB0700 evidence/\fR), structured \fBnotes.md\fR, \fB0600 engagement.db\fR, and optional Antigravity AI skill.
+.TP
+.B shell [zsh|bash|powershell]
+Emit safe shell integration functions (\fBmktarget\fR, \fBsettarget\fR, \fBlstargets\fR, \fBcltarget\fR, \fBrk\fR) and tab-completions without hijacking bare system binaries.
 .TP
 .B run [\-\-dry\-run] [\-\-no\-inject] [\-\-] \fIcommand\fR [\fIargs...\fR]
-Execute any command while streaming live stdout/stderr, auto-injecting structured output flags when omitted, recording \fBrecon/commands.jsonl\fR, and synchronously ingesting results on exit.
+Execute a command explicitly (shorthand: \fBrk\fR), auto-injecting structured output flags when omitted, recording \fBrecon/commands.jsonl\fR, and synchronously ingesting results on exit.
 .TP
 .B target <mk|set|list|dirs> [\fIquery\fR]
-Path-aware target workspace creation, recursive lookup across any nested subdirectories under \fB~/Targets\fR, and target listing.
+Path-aware target workspace creation, recursive lookup across nested subdirectories under \fB~/Targets\fR, and target listing.
 .TP
 .B update [\-\-check] [\-\-release]
-Self-update Rakos to the latest version from GitHub (either building from \fBmain\fR or verifying SHA-256 prebuilt release binaries).
+Self-update source-installed Rakos binaries from GitHub. Safely refuses to overwrite APT/dpkg-managed binaries (\fB/usr/bin/rakos\fR).
 .TP
 .B ingest \fIfile_or_dir\fR
 Deterministically parse and ingest a structured scan file or directory recursively.
@@ -44,43 +56,42 @@ Deterministically parse and ingest a structured scan file or directory recursive
 Safely import hosts, users, and shares read-only from a NetExec SQLite database filtered to the current scope.
 .TP
 .B watch [\fIdir\fR] [\-\-daemon | \-\-status | \-\-stop] [\-\-settle \fI750ms\fR] [\-\-ui]
-Passively watch workspace directories (foreground or detached daemon in \fB.rakos/\fR), warn on unsupported files in \fBrecon/\fR, and ingest files automatically.
+Passively watch workspace directories (foreground or detached daemon in \fB.rakos/\fR) and ingest settled files automatically.
 .TP
 .B doctor [\-\-json]
-Audit database permissions, watcher/UI health, unparsed \fBrecon/\fR files, \fBidentity_only\fR entries, pending pivot opportunities, and Linux \fBnmap\fR capability pitfalls.
+Audit database permissions, watcher/UI health, dead pivot tunnels, unparsed \fBrecon/\fR files, \fBidentity_only\fR entries, pending pivot opportunities, and Linux \fBnmap\fR capability pitfalls.
 .TP
-.B pivot scan [\-\-from\-file \fIpath\fR] [\-\-via \fIIP\fR] [\-\-apply] | route \fItarget_ip\fR
-Discover local tunnels/SOCKS health or dual-homed host NICs from \fBip a\fR / \fBipconfig\fR, and compute full multi-hop pivot chains with ready-to-run \fBproxychains\fR commands.
+.B pivot <scan | list | route \fItarget_ip\fR | clear\-tunnel [\fIcidr\fR|\-\-all]>
+Discover local tunnels/SOCKS health or dual-homed host NICs (\fB\-\-from\-file \-\-apply\fR), verify live \fBUP\fR/\fBDOWN\fR tunnel state, clear stale ephemeral tunnel bindings while preserving subnet topology, and compute multi-hop \fBproxychains\fR commands.
 .TP
 .B suggest [\-\-all] | accept \fIid|\-\-all\fR | reject \fIid|\-\-all\fR
-Scan \fBloot/\fR, \fBevidence/\fR, and transcripts for high-confidence flags, SSH private keys, \fB.kdbx\fR vaults, and config secrets using a review queue without auto-committing noise.
+Scan \fBloot/\fR, \fBevidence/\fR, and transcripts for high-confidence flags, SSH private keys, \fB.kdbx\fR vaults, shell access, and config secrets using a review queue.
+.TP
+.B triage <verify|fp|oos|progress> \fIid\fR [\-m \fI"note"\fR]
+Lock a finding or edge in the State Precedence Lattice (\fBVERIFIED\fR, \fBFALSE_POSITIVE\fR, \fBOUT_OF_SCOPE\fR). Shorthands \fBrakos verify\fR, \fBfp\fR, and \fBoos\fR are also supported.
 .TP
 .B ui [\-\-port \fI8484\fR] [\-\-open]
-Start the optional, offline Query-First Graph Explorer UI bound to \fB127.0.0.1\fR (Topology, Credential Blast Radius, Attack Path, and Side-Panel Inspector).
+Start the offline Query-First Graph Explorer UI bound to \fB127.0.0.1\fR (protected against DNS Rebinding and CSRF via \fBHost\fR, \fBOrigin\fR, and per-session \fBX-Rakos-Token\fR checks).
 .TP
 .B mcp [\-\-include\-raw\-secrets]
-Start the JSON-RPC 2.0 Model Context Protocol server over stdio (secrets are redacted by default).
+Start the Guardrail-Pinned JSON-RPC 2.0 Model Context Protocol server over stdio (secrets are redacted by default).
 .TP
-.B status | hosts | pivots | findings | creds [\-\-reveal] | gaps
-Inspect graph statistics, host inventory, multi-hop pivot tunnels, categorized findings, redacted-by-default credentials (\fB\-\-reveal\fR for cleartext), and coverage gaps. All support \fB\-\-json\fR.
-.TP
-.B trace [\fItarget\fR] [\-\-hops \fI2\fR] [\-\-max\-nodes \fI40\fR]
-Extract a cycle-safe, priority-scored subgraph around a target host, VHost, or node ID.
+.B status | hosts | pivots | findings | creds [\-\-reveal] | gaps | trace [\fItarget\fR]
+Inspect graph statistics, host inventory, live-probed pivot routes, categorized findings, redacted-by-default credentials, intent-aware coverage gaps, and cycle-safe subgraphs.
 .TP
 .B add <identity|secret|access|vhost|finding|pivot|local\-port> [\fIflags\fR]
 Record manual discoveries, virtual hosts, findings, shell sessions, internal ports, or subnet pivot routes.
 .TP
-.B attach \fIfile\fR [\-\-target \fIIP\fR] [\-\-kind \fItype\fR]
-Attach a raw artifact file to a target node with SHA-256 evidence tracking.
+.B host <set\-access|merge|rm>
+Update host shell level, merge dual-homed NICs, or prune stale lab IPs.
 .TP
-.B promote \fIartifact\fR \-\-title \fI"..."\fR [\-\-category \fIPRIVESC\fR]
-Promote an attached artifact into a VERIFIED finding preserving its SHA-256 provenance chain.
-.TP
-.B verify | fp | oos \fIid\fR [\-m \fI"note"\fR]
-Lock a finding or edge at Rank 3 of the State Precedence Lattice (\fBVERIFIED\fR, \fBFALSE_POSITIVE\fR, \fBOUT_OF_SCOPE\fR) so re-scans never overwrite analyst triage.
+.B attach \fIfile\fR [\-\-target \fIIP\fR] [\-\-kind \fItype\fR] | promote \fIartifact\fR \-\-title \fI"..."\fR
+Attach raw artifact files with SHA-256 tracking and promote confirmed vectors into \fBVERIFIED\fR findings.
 .TP
 .B export [\-o \fIreport.md\fR] [\-\-verified\-only]
 Export a GitHub-Flavored Markdown assessment report backed by SHA-256 evidence manifests.
+.SH SECURITY NOTES
+\fBengagement.db\fR and command transcripts enforce \fB0600\fR owner-only permissions and redact secrets by default, but remain unencrypted at rest on disk so standard SQLite tools can query views directly. Store real client workspaces on full-disk encrypted volumes (LUKS/BitLocker).
 .SH ENVIRONMENT
 .TP
 .B RAKOS_DB
@@ -88,15 +99,5 @@ Explicit path to the active SQLite database. If unset, Rakos searches \fB./engag
 .TP
 .B TARGET
 Default target IP or hostname used automatically when \fB\-\-target\fR or \fB\-\-host\fR is omitted.
-.SH EXAMPLES
-.nf
-rakos init ./10.10.10.5 \-\-agy
-rakos watch .
-nmap \-sC \-sV \-oA recon/initial 10.10.10.5
-rakos gaps
-rakos add pivot \-\-subnet 172.16.10.0/24 \-\-via 10.10.10.5 \-\-interface ligolo0
-rakos ui \-\-open
-rakos export \-o report.md
-.fi
 .SH SEE ALSO
 Run \fBrakos help <command>\fR or \fBrakos <command> \-\-help\fR for detailed subcommand flags.

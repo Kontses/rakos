@@ -85,7 +85,7 @@ func (s *Server) toolDefinitions() []ToolDefinition {
 	return []ToolDefinition{
 		{
 			Name:        "get_engagement_overview",
-			Description: "Returns a compact summary of the current pentest graph: node/edge counts, discovered hosts (IP, OS, access_level, VHosts), redacted credentials, and counts of pivot opportunities & coverage gaps.",
+			Description: "Returns a compact summary of the current pentest graph: pinned scope/RoE guardrails, active analyst intents/hypotheses, node/edge counts, discovered hosts, live pivot tunnel health (UP/DOWN), redacted credentials, and counts of pivot opportunities & coverage gaps.",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -118,7 +118,7 @@ func (s *Server) toolDefinitions() []ToolDefinition {
 		},
 		{
 			Name:        "find_coverage_gaps",
-			Description: "Finds (1) Pivot opportunities: hosts where a credential authenticates to a service/host while access_level is still NONE, and (2) Untested services/endpoints with no findings or child endpoints.",
+			Description: "Finds (1) Pinned guardrails & active analyst intents, (2) Pivot opportunities: in-scope hosts where a credential authenticates while access_level is still NONE, and (3) In-scope untested services/endpoints (targets matching out_of_scope guardrails are automatically excluded).",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -210,14 +210,34 @@ func (s *Server) toolDefinitions() []ToolDefinition {
 		},
 		{
 			Name:        "record_analyst_observation",
-			Description: "Records observations, status transitions, shell access, network pivot routes, internal-only ports, or raw artifact attachments/promotions with full provenance.",
+			Description: "Records observations, scope/RoE guardrails, analyst hypotheses (intents), status transitions, shell access, network pivot routes, internal-only ports, or raw artifact attachments/promotions with full provenance.",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
 					"action": map[string]any{
 						"type":        "string",
-						"description": "One of: add_note, add_finding, add_vhost, set_status, set_host_access, add_pivot, add_local_port, attach_artifact, promote_artifact, remove_host.",
-						"enum":        []string{"add_note", "add_finding", "add_vhost", "set_status", "set_host_access", "add_pivot", "add_local_port", "attach_artifact", "promote_artifact", "remove_host"},
+						"description": "One of: add_note, add_finding, add_vhost, set_status, set_host_access, add_pivot, add_local_port, attach_artifact, promote_artifact, remove_host, set_guardrail, add_intent, update_intent.",
+						"enum":        []string{"add_note", "add_finding", "add_vhost", "set_status", "set_host_access", "add_pivot", "add_local_port", "attach_artifact", "promote_artifact", "remove_host", "set_guardrail", "add_intent", "update_intent"},
+					},
+					"guardrail_key": map[string]any{
+						"type":        "string",
+						"description": "For set_guardrail: in_scope, out_of_scope, lockout_policy, rate_limit, or rules.",
+					},
+					"guardrail_value": map[string]any{
+						"type":        "string",
+						"description": "For set_guardrail: guardrail rule text or CIDRs/domains.",
+					},
+					"hypothesis": map[string]any{
+						"type":        "string",
+						"description": "For add_intent: active analyst hypothesis or next test vector.",
+					},
+					"intent_id": map[string]any{
+						"type":        "string",
+						"description": "For update_intent: intent ID (int_...).",
+					},
+					"priority": map[string]any{
+						"type":        "string",
+						"description": "For add_intent: high, normal, or low.",
 					},
 					"target": map[string]any{
 						"type":        "string",
@@ -397,8 +417,13 @@ func (s *Server) handleOverview(ctx context.Context, args map[string]any) (any, 
 	if err != nil {
 		return nil, err
 	}
+	pivotRoutes = engine.EnrichPivotRoutesWithHealth(pivotRoutes)
+	guardrails, _ := st.GuardrailsMap(ctx)
+	activeIntents, _ := st.ListIntents(ctx, false)
 
 	return map[string]any{
+		"guardrails":                guardrails,
+		"active_intents":            activeIntents,
 		"stats":                     stats,
 		"hosts":                     hosts,
 		"pivot_routes":              pivotRoutes,
@@ -427,7 +452,20 @@ func (s *Server) handleHostContext(ctx context.Context, args map[string]any) (an
 		return nil, err
 	}
 
-	return eng.TraceSubgraph(ctx, rootKey, maxHops, maxNodes, !s.cfg.IncludeRawSecrets)
+	sub, err := eng.TraceSubgraph(ctx, rootKey, maxHops, maxNodes, !s.cfg.IncludeRawSecrets)
+	if err != nil {
+		return nil, err
+	}
+	if gr, gErr := st.GuardrailsMap(ctx); gErr == nil && len(gr) > 0 {
+		sub.Guardrails = gr
+	}
+	if oos := st.LoadOutOfScopeMatcher(ctx); !oos.IsEmpty() && oos.Matches(target, rootKey) {
+		sub.OutOfScope = true
+	}
+	if intents, iErr := st.ListIntentsForTarget(ctx, sub.RootID, target, rootKey); iErr == nil && len(intents) > 0 {
+		sub.ActiveIntents = intents
+	}
+	return sub, nil
 }
 
 func (s *Server) handleCoverageGaps(ctx context.Context, args map[string]any) (any, error) {
@@ -439,6 +477,8 @@ func (s *Server) handleCoverageGaps(ctx context.Context, args map[string]any) (a
 	}
 	defer st.Close()
 
+	guardrails, _ := st.GuardrailsMap(ctx)
+	activeIntents, _ := st.ListIntents(ctx, false)
 	pivots, err := st.ListPivotOpportunities(ctx)
 	if err != nil {
 		return nil, err
@@ -455,6 +495,8 @@ func (s *Server) handleCoverageGaps(ctx context.Context, args map[string]any) (a
 	}
 
 	return map[string]any{
+		"guardrails":             guardrails,
+		"active_intents":         activeIntents,
 		"pivot_opportunities":    pivots,
 		"untested_nodes":         gaps,
 		"omitted_untested_count": omittedCount,
@@ -822,6 +864,59 @@ func (s *Server) handleRecordObservation(ctx context.Context, args map[string]an
 			return nil, err
 		}
 		return map[string]any{"status": "removed", "host": label, "nodes_pruned": pruned}, nil
+
+	case "set_guardrail":
+		gKey := stringArg(args, "guardrail_key")
+		if gKey == "" {
+			gKey = stringArg(args, "title")
+		}
+		gVal := stringArg(args, "guardrail_value")
+		if gVal == "" {
+			gVal = stringArg(args, "details")
+		}
+		if err := st.SetGuardrail(ctx, gKey, gVal); err != nil {
+			return nil, err
+		}
+		gr, _ := st.GuardrailsMap(ctx)
+		return map[string]any{"status": "recorded", "guardrails": gr}, nil
+
+	case "add_intent":
+		hyp := stringArg(args, "hypothesis")
+		if hyp == "" {
+			hyp = stringArg(args, "title")
+		}
+		if hyp == "" {
+			hyp = stringArg(args, "details")
+		}
+		target := stringArg(args, "target")
+		nodeID := ""
+		if target != "" {
+			if rKey, rErr := eng.ResolveTargetKey(ctx, target); rErr == nil {
+				if n, nErr := st.GetNodeByCanonicalKey(ctx, rKey); nErr == nil && n != nil {
+					nodeID = n.ID
+				}
+			}
+		}
+		it, err := st.AddIntent(ctx, nodeID, target, hyp, stringArg(args, "priority"))
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"status": "recorded", "intent": it}, nil
+
+	case "update_intent":
+		intID := stringArg(args, "intent_id")
+		if intID == "" {
+			intID = stringArg(args, "target_id")
+		}
+		newSt := stringArg(args, "status")
+		if newSt == "" {
+			newSt = "PROVEN"
+		}
+		it, err := st.UpdateIntentStatus(ctx, intID, newSt, stringArg(args, "details"))
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"status": "updated", "intent": it}, nil
 
 	default:
 		return nil, fmt.Errorf("unsupported action %q", action)

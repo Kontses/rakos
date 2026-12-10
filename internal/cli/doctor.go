@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Kontses/rakos/internal/engine"
 	"github.com/Kontses/rakos/internal/ingest"
 )
 
@@ -197,6 +198,31 @@ func (a *App) cmdDoctor(ctx context.Context, dbPath string, args []string) error
 			Summary: fmt.Sprintf("%d host(s) have valid credentials while access_level=NONE", len(pivots)),
 			Hint:    "Run 'rakos gaps' to inspect pivot targets, or record obtained shells with 'rakos add access --host <IP> --level USER_SHELL'",
 		})
+	}
+
+	// 4b. Έλεγχος υγείας εφήμερων tunnels (ώστε νεκρά Chisel/Ligolo sessions από προηγούμενη μέρα να εντοπίζονται αμέσως)
+	if pRoutes, pErr := st.ListPivots(ctx); pErr == nil && len(pRoutes) > 0 {
+		pRoutes = engine.EnrichPivotRoutesWithHealth(pRoutes)
+		downCnt := 0
+		for _, pr := range pRoutes {
+			if pr.TunnelStatus == "DOWN" {
+				downCnt++
+			}
+		}
+		if downCnt > 0 {
+			rep.Checks = append(rep.Checks, CheckResult{
+				Name:    "pivot_tunnels",
+				Status:  "WARN",
+				Summary: fmt.Sprintf("%d configured pivot tunnel(s) are currently DOWN", downCnt),
+				Hint:    "Re-establish Ligolo/Chisel or clear stale tunnel bindings with 'rakos pivot clear-tunnel'",
+			})
+		} else {
+			rep.Checks = append(rep.Checks, CheckResult{
+				Name:    "pivot_tunnels",
+				Status:  "OK",
+				Summary: fmt.Sprintf("%d pivot route(s) tracked (no dead tunnels)", len(pRoutes)),
+			})
+		}
 	}
 
 	// 5. Έλεγχος Linux capabilities στο nmap (που ακυρώνουν το LD_PRELOAD του proxychains σε pivots)

@@ -149,9 +149,17 @@ func TestMultilineSSHKeyRedactionAndShellWrapHook(t *testing.T) {
 		t.Fatalf("expected clean multiline block in creds --reveal:\n%s", revealed)
 	}
 
-	// 3. Έλεγχος `rakos shell zsh --wrap`
-	wrapHook := runCLI(t, dbPath, "shell", "zsh", "--wrap")
-	if !strings.Contains(wrapHook, "rk()") || !strings.Contains(wrapHook, "_rakos_has_active_workspace") {
-		t.Fatalf("shell --wrap missing tool wrappers:\n%s", wrapHook)
+	// 3. Έλεγχος `rakos shell zsh`: πρέπει να εκπέμπει το ρητό `rk()` χωρίς επικίνδυνα tool wrappers (ακόμα κι αν περαστεί legacy --wrap)
+	zshHook := runCLI(t, dbPath, "shell", "zsh")
+	if !strings.Contains(zshHook, "rk()") || strings.Contains(zshHook, "_rakos_has_active_workspace") || strings.Contains(zshHook, "aws()") {
+		t.Fatalf("shell hook must expose explicit rk() and NEVER hijack nmap/aws:\n%s", zshHook)
+	}
+	var legacyOut, legacyErr bytes.Buffer
+	legacyApp := cli.NewApp(&legacyOut, &legacyErr)
+	if err := legacyApp.Run(context.Background(), []string{"shell", "zsh", "--wrap"}); err != nil {
+		t.Fatalf("legacy --wrap flag should degrade gracefully without breaking .zshrc startup: %v", err)
+	}
+	if strings.Contains(legacyOut.String(), "nmap()") || strings.Contains(legacyOut.String(), "aws()") {
+		t.Fatalf("legacy --wrap must NOT emit tool wrapper hijacks:\n%s", legacyOut.String())
 	}
 }

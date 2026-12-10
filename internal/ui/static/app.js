@@ -68,6 +68,16 @@
   const inspQuickActions = document.getElementById("inspQuickActions");
   const inspBody = document.getElementById("inspBody");
   const toastEl = document.getElementById("toast");
+  const csrfMetaEl = document.querySelector('meta[name="rakos-csrf-token"]');
+  const sessionToken = csrfMetaEl ? csrfMetaEl.getAttribute("content") || "" : "";
+
+  // Ασφαλές wrapper για όλα τα /api/* αιτήματα με αυτόματη αποστολή του per-session X-Rakos-Token
+  function apiFetch(url, opts = {}) {
+    const headers = Object.assign({}, opts.headers || {}, {
+      "X-Rakos-Token": sessionToken,
+    });
+    return fetch(url, Object.assign({}, opts, { headers }));
+  }
 
   function prefersReducedMotion() {
     return window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -168,7 +178,7 @@
   // ============================================================================
   async function loadMeta() {
     try {
-      const res = await fetch("/api/meta");
+      const res = await apiFetch("/api/meta");
       const data = await res.json();
       const totalNodes = data.stats ? data.stats.TotalNodes : 0;
       const totalEdges = data.stats ? data.stats.TotalEdges : 0;
@@ -196,7 +206,7 @@
       return;
     }
     try {
-      const res = await fetch("/api/meta");
+      const res = await apiFetch("/api/meta");
       if (!res.ok) return;
       const meta = await res.json();
       if (meta.graph_revision && state.lastRevision && meta.graph_revision !== state.lastRevision) {
@@ -225,7 +235,7 @@
     if (!state.currentLens) return;
     const prevNodeIds = new Set(Array.from(state.posById.keys()));
     try {
-      const res = await fetch(buildLensURL(state.currentLens, state.currentParams));
+      const res = await apiFetch(buildLensURL(state.currentLens, state.currentParams));
       if (!res.ok) return;
       const data = await res.json();
       state.currentGraph = data;
@@ -247,7 +257,7 @@
   async function populateBlastPrincipals(activeId) {
     if (!blastPrincipalSelect) return;
     try {
-      const res = await fetch("/api/principals");
+      const res = await apiFetch("/api/principals");
       if (!res.ok) return;
       const data = await res.json();
       const list = data.principals || [];
@@ -281,7 +291,7 @@
 
   async function triggerSearch(q, dropdownEl) {
     try {
-      const res = await fetch(`/api/search?q=${encodeURIComponent(q)}`);
+      const res = await apiFetch(`/api/search?q=${encodeURIComponent(q)}`);
       const data = await res.json();
       const items = data.results || [];
       if (items.length === 0) {
@@ -339,7 +349,7 @@
     const url = buildLensURL(lensName, params);
 
     try {
-      const res = await fetch(url);
+      const res = await apiFetch(url);
       const data = await res.json();
       if (!res.ok) {
         showToast(data.error || "Failed to load lens");
@@ -1052,7 +1062,7 @@
   // ============================================================================
   async function openInspector(nodeId) {
     try {
-      const res = await fetch(`/api/node?id=${encodeURIComponent(nodeId)}`);
+      const res = await apiFetch(`/api/node?id=${encodeURIComponent(nodeId)}`);
       if (!res.ok) return;
       const d = await res.json();
 
@@ -1255,7 +1265,7 @@
         const targetId = btn.getAttribute("data-target-id");
         const value = btn.getAttribute("data-value");
         try {
-          const resp = await fetch("/api/triage", {
+          const resp = await apiFetch("/api/triage", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ action, target_id: targetId, value, note: "Updated via Rakos Graph UI" }),
@@ -1346,7 +1356,7 @@
       const fname = `rakos_${state.currentLens || "graph"}_${stamp}.png`;
 
       try {
-        const resp = await fetch("/api/save-evidence", {
+        const resp = await apiFetch("/api/save-evidence", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ filename: fname, data_url: dataURL }),

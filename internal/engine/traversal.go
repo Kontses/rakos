@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/Kontses/rakos/internal/model"
+	"github.com/Kontses/rakos/internal/store"
 )
 
 // ContextNode is the compact node representation for MCP / CLI consumption.
@@ -32,12 +33,15 @@ type ContextEdge struct {
 	Confidence int                `json:"confidence"`
 }
 
-// SubgraphResponse returns a cycle-safe subgraph with token budgeting and a lossy summary.
+// SubgraphResponse returns a cycle-safe subgraph with token budgeting, pinned guardrails, and active intents.
 type SubgraphResponse struct {
-	RootID         string         `json:"root_id"`
-	Nodes          []ContextNode  `json:"nodes"`
-	Edges          []ContextEdge  `json:"edges"`
-	OmittedSummary map[string]int `json:"omitted_summary,omitempty"`
+	Guardrails     map[string]string `json:"guardrails,omitempty"`
+	OutOfScope     bool              `json:"out_of_scope,omitempty"`
+	ActiveIntents  []store.IntentRow `json:"active_intents,omitempty"`
+	RootID         string            `json:"root_id"`
+	Nodes          []ContextNode     `json:"nodes"`
+	Edges          []ContextEdge     `json:"edges"`
+	OmittedSummary map[string]int    `json:"omitted_summary,omitempty"`
 }
 
 // TraceSubgraph executes a bounded BFS in SQLite (WITH RECURSIVE + visited_path to prevent cycles),

@@ -113,3 +113,32 @@ func TestS3XMLAndLocalStackDetection(t *testing.T) {
 		t.Fatal("expected LocalStack health JSON to be recognized")
 	}
 }
+
+func TestS3RejectsUnscopedPersonalAWSCLIAndAvoidsFakeAmazonHost(t *testing.T) {
+	personalBuckets := []byte("2026-12-07 10:00:00 my-personal-tf-state\n2026-12-07 10:01:00 company-backups-prod\n")
+
+	// 1. Προσωπική/εταιρική εντολή `aws s3 ls` χωρίς --endpoint-url και χωρίς --no-sign-request -> ΑΠΟΡΡΙΠΤΕΤΑΙ!
+	_, matched := s3.LooksLikeS3(personalBuckets, "aws s3 ls")
+	if matched {
+		t.Fatal("unscoped 'aws s3 ls' without --endpoint-url or --no-sign-request must NOT be matched")
+	}
+	if _, err := s3.Parse(personalBuckets, model.SourceMeta{ToolName: "s3", CommandLine: "aws s3 ls"}); err == nil {
+		t.Fatal("expected s3.Parse to reject unscoped personal 'aws s3 ls'")
+	}
+
+	// 2. Offline S3 XML αρχείο χωρίς CommandLine -> συνδέεται στο VHost του bucket (thetoppers.htb), ΟΧΙ σε s3.amazonaws.com!
+	xmlResp := []byte(`<?xml version="1.0" encoding="UTF-8"?>
+<ListBucketResult>
+  <Name>thetoppers.htb</Name>
+  <Contents><Key>index.php</Key><Size>11322</Size></Contents>
+</ListBucketResult>`)
+	muts, err := s3.Parse(xmlResp, model.SourceMeta{ToolName: "s3"})
+	if err != nil || len(muts) == 0 {
+		t.Fatalf("expected offline S3 XML to parse cleanly: %v", err)
+	}
+	for _, n := range muts[0].Nodes {
+		if strings.Contains(n.CanonicalKey, "amazonaws.com") || strings.Contains(n.Label, "amazonaws.com") {
+			t.Fatalf("must not synthesize fake s3.amazonaws.com node for offline S3 XML: %+v", n)
+		}
+	}
+}

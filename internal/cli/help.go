@@ -7,7 +7,7 @@ import (
 
 // ManPageRoff is the embedded Linux manual page (man 1 rakos) so `rakos man`
 // works even when only the standalone static binary is installed.
-const ManPageRoff = `.TH RAKOS 1 "December 2026" "Rakos v1.0.1" "User Commands"
+const ManPageRoff = `.TH RAKOS 1 "December 2026" "Rakos v1.1.0" "User Commands"
 .SH NAME
 rakos \- local-first graph state and context engine for penetration testing
 .SH SYNOPSIS
@@ -16,9 +16,9 @@ rakos \- local-first graph state and context engine for penetration testing
 .I command
 [\fIoptions\fR]
 .SH DESCRIPTION
-Rakos captures command-driven sessions (rakos run / rk) and passively ingests structured security tool outputs into a portable 0600 SQLite WAL database (engagement.db), correlates hosts, VHosts, multi-hop pivot chains, identities, secrets, and findings without LLM hallucinations, and exposes a CLI, an MCP server, and an optional offline Graph UI.
+Rakos captures explicit command-driven sessions (rakos run / rk) and passively ingests structured security tool outputs into a portable 0600 SQLite WAL database (engagement.db), tracks pinned scope/RoE guardrails and active analyst intents, checks live multi-hop tunnel health, and exposes a CLI, an MCP server, and a CSRF/DNS-rebinding-hardened localhost Graph UI.
 .SH KEY COMMANDS
-run, watch (\-\-daemon), ingest, doctor, pivot scan, route, suggest/accept/reject, creds (\-\-reveal), gaps, trace, ui, mcp, export.
+resume, guardrail, intent, run, watch (\-\-daemon), ingest, doctor, pivot (scan/route/clear\-tunnel), suggest/accept/reject, creds (\-\-reveal), gaps, triage, trace, ui, mcp, export.
 .SH SEE ALSO
 Run 'rakos --help' or 'rakos help <command>' for detailed subcommand usage.
 `
@@ -66,15 +66,59 @@ Example:
   rakos init ./10.10.10.5 --agy`)
 		return true
 
+	case "resume":
+		a.printHelpBlock(`Usage: rakos resume [--json]
+
+Prints a 1-screen engagement handoff briefing ("Where did I leave off?"):
+  1. Pinned Scope & Rules of Engagement (Guardrails: out_of_scope, lockout_policy, rate_limit, rules)
+  2. Discovered Hosts & Compromised Shell Footholds (access_level)
+  3. Multi-Hop Pivot Topology & Live Ephemeral Tunnel Health (UP / DOWN / TOPOLOGY_ONLY)
+  4. Active Analyst Hypotheses (Intents) & Pending Loot Queue (.rakos/suggestions.json)
+  5. Recent Commands / Ingested Evidence
+  6. Top In-Scope Pivot Opportunities & Coverage Gaps`)
+		return true
+
+	case "guardrail", "guardrails", "roe", "scope":
+		a.printHelpBlock(`Usage:
+  rakos guardrail [list] [--json]
+  rakos guardrail set [--in-scope "..."] [--out-of-scope "..."] [--lockout "..."] [--rate-limit "..."] [--rules "..."]
+  rakos guardrail set <key> <value>
+  rakos guardrail rm <key> | clear
+
+Pins engagement Rules of Engagement (RoE) and scope boundaries inside engagement.db:
+  - Always pinned at the top of MCP tool responses (get_engagement_overview, find_coverage_gaps, get_host_context) so AI agents never miss lockout policies or constraints.
+  - Deterministic filtering: CIDRs, IPs, and FQDNs/wildcards in 'out_of_scope' are automatically excluded from 'rakos gaps' and MCP coverage gaps.`)
+		return true
+
+	case "intent", "intents", "hyp":
+		a.printHelpBlock(`Usage:
+  rakos intent [list] [--all] [--json]
+  rakos intent add "<hypothesis>" [--target <ip_or_vhost>] [--priority high|normal|low]
+  rakos intent done <id> [-m "note"] [--promote] [--category VULN|PRIVESC|AD_ABUSE|MISCONFIG] [--severity high]
+  rakos intent block <id> [-m "reason"]
+  rakos intent drop <id> [-m "reason"]
+
+Tracks active analyst hypotheses linked to graph nodes (exposed to both 'rakos resume', 'rakos gaps', and MCP agents).
+Pass --promote with 'rakos intent done' to immediately promote a proven hypothesis into a VERIFIED finding.`)
+		return true
+
+	case "triage", "verify", "fp", "oos", "progress":
+		a.printHelpBlock(`Usage:
+  rakos triage <verify|fp|oos|progress> <finding_id_or_edge_id> [-m "note"]
+  (Shorthand aliases: rakos verify <id>, rakos fp <id>, rakos oos <id>)
+
+Transitions an edge or finding in the monotonic State Precedence Lattice:
+  VERIFIED, FALSE_POSITIVE, and OUT_OF_SCOPE lock at Rank 3 so automated re-scans never overwrite analyst decisions.`)
+		return true
+
 	case "shell":
-		a.printHelpBlock(`Usage: rakos shell [zsh|bash|powershell] [--wrap]
+		a.printHelpBlock(`Usage: rakos shell [zsh|bash|powershell]
 
 Prints the built-in shell integration script (mktarget, settarget, lstargets, cltarget, rk + Tab Completion).
-Pass --wrap to also wrap nmap, ffuf, gobuster, nuclei, nxc/netexec, and aws s3/s3api so they auto-capture via 'rakos run' whenever an active target ($RAKOS_DB) is set.
+Rakos never hijacks bare system binaries — prefix commands explicitly with 'rk' (e.g. 'rk nmap -sC -sV 10.10.10.5') or run 'rakos watch --daemon'.
 
 Manual activation:
   Zsh / Kali : eval "$(rakos shell zsh)"
-  Auto-wrap  : eval "$(rakos shell zsh --wrap)"
   Bash       : eval "$(rakos shell bash)"
   PowerShell : Invoke-Expression (& rakos shell powershell)`)
 		return true
@@ -82,7 +126,7 @@ Manual activation:
 	case "run", "exec-capture":
 		a.printHelpBlock(`Usage: rakos run [--dry-run] [--no-inject] [--out-dir <dir>] [--] <command> [args...]
 
-Executes a command while streaming live stdout/stderr, auto-injecting structured output flags when omitted (nmap -oX, ffuf -of json -o, gobuster -o, nuclei -jsonl -o, nxc --log, certipy find -json), capturing AWS S3 / curl XML transcripts, recording a JSONL command journal (recon/commands.jsonl), and synchronously ingesting output on exit.
+Executes a command explicitly (shorthand: 'rk <cmd>') while streaming live stdout/stderr, auto-injecting structured output flags when omitted (nmap -oX, ffuf -of json -o, gobuster -o, nuclei -jsonl -o, nxc --log, certipy find -json), capturing S3-compatible / HTTP XML transcripts, recording a JSONL command journal (recon/commands.jsonl), and synchronously ingesting output on exit.
 Recognizes tools even behind wrappers such as sudo, proxychains / proxychains4, env, or time.
 
 Options:
@@ -110,7 +154,8 @@ Dynamic path-aware target workspace management inside ~/Targets (organize freely
 	case "update", "upgrade":
 		a.printHelpBlock(`Usage: rakos update [--check] [--release]
 
-Automatically upgrades Rakos to the latest version from GitHub from any working directory.
+Upgrades self-installed Rakos binaries (/usr/local/bin or Windows) to the latest version from GitHub.
+If Rakos was installed via APT / dpkg (/usr/bin/rakos), 'rakos update' safely refuses to overwrite the package-managed binary and directs you to 'sudo apt update && sudo apt install --only-upgrade rakos'.
 
 Options:
   --check     Check the latest commit and release tag on GitHub without installing
@@ -120,7 +165,7 @@ Options:
 	case "ingest":
 		a.printHelpBlock(`Usage: rakos ingest <file_or_dir>
 
-Automatically detects and ingests scan outputs (Nmap XML + fallback .nmap/.gnmap, ffuf JSON, Gobuster vhost/dir/dns, Nuclei JSONL, NetExec logs & --sam/--ntds dumps, AWS S3 / S3API / S3 XML / LocalStack, Impacket secretsdump, Certipy JSON, Hashcat potfile) with SHA-256/offset idempotency.
+Automatically detects and ingests scan outputs (Nmap XML + fallback .nmap/.gnmap, ffuf JSON, Gobuster vhost/dir/dns, Nuclei JSONL, NetExec logs & --sam/--ntds dumps, S3-Compatible Object Storage [S3 XML / MinIO / LocalStack], Impacket secretsdump, Certipy JSON, Hashcat potfile) with SHA-256/offset idempotency.
 
 Examples:
   rakos ingest recon/nmap_initial.xml
@@ -226,12 +271,14 @@ Options:
 	case "pivot", "pivots", "route":
 		a.printHelpBlock(`Usage:
   rakos pivot scan [--from-file <ip_a_or_ipconfig.txt>] [--via <ip>] [--tool ligolo-ng] [--proxy URL] [--apply]
+  rakos pivot clear-tunnel [<cidr> | --all]
   rakos route <target_ip_or_vhost> [--json]
   rakos pivots [--json]
 
-Multi-hop pivot discovery and route resolution:
-  - 'rakos pivot scan' inspects local tunnel interfaces (tun0, ligolo*) & proxychains SOCKS listeners, or parses 'ip a' / 'ip -br a' / 'ipconfig' from a dual-homed pivot host (--from-file) and merges NICs + internal subnets when --apply is passed.
-  - 'rakos route <ip>' traverses the full multi-hop pivot chain (Kali -> Pivot1 -> Pivot2 -> DC) and prints ready-to-run proxychains / nmap / nxc commands.`)
+Multi-hop pivot discovery, live tunnel health, and route resolution:
+  - Separates permanent subnet topology (SUBNET --REACHABLE_VIA--> HOST) from ephemeral tunnel state (live UP / DOWN / TOPOLOGY_ONLY probe).
+  - 'rakos pivot clear-tunnel' clears stale Ligolo/Chisel interface/proxy bindings from a previous session while preserving discovered internal subnets.
+  - 'rakos route <ip>' traverses the full multi-hop pivot chain, warns on DOWN tunnels, and prints ready-to-run proxychains / nmap / nxc commands.`)
 		return true
 
 	case "suggest", "suggestions", "accept", "reject":
@@ -244,7 +291,7 @@ High-confidence loot & evidence extractor with a safe review queue (.rakos/sugge
   Detects HTB/CTF/32-hex flags (user.txt, root.txt, flag.txt, command transcripts), shell access ('id' / 'NT AUTHORITY\SYSTEM' in transcripts), SSH/PEM private keys, .kdbx/.pfx/.ccache containers, 'net use' credentials, and .env / wp-config secrets without polluting engagement.db until explicitly accepted.`)
 		return true
 
-	case "status", "hosts", "findings", "gaps", "trace", "verify", "fp", "oos", "note", "host":
+	case "status", "hosts", "findings", "gaps", "trace", "note", "host":
 		a.printUsage()
 		return true
 	}
