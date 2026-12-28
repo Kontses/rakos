@@ -9,9 +9,9 @@ on:
   workflow_dispatch:
     inputs:
       release_version:
-        description: "Package version to publish to the APT repository (e.g. 1.1.0)"
+        description: "Package version to publish to the APT repository (e.g. 1.2.0)"
         required: false
-        default: "1.1.0"
+        default: "1.2.0"
 
 permissions:
   contents: write
@@ -44,7 +44,7 @@ jobs:
             VER="${{ inputs.release_version }}"
             VER="${VER#v}"
           else
-            VER="1.1.0"
+            VER="1.2.0"
           fi
 
           mkdir -p dist
@@ -125,6 +125,7 @@ jobs:
             apt-repo/dists/stable/main/binary-amd64 \
             apt-repo/dists/stable/main/binary-arm64
 
+          rm -f apt-repo/pool/main/r/rakos/*.deb
           cp built-dist/*.deb apt-repo/pool/main/r/rakos/
 
           # Export binary OpenPGP public keyring for `signed-by=/usr/share/keyrings/rakos-archive-keyring.gpg`

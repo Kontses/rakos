@@ -6,7 +6,6 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Rakos — Graph Explorer</title>
   <link rel="icon" type="image/png" href="/icon.png" />
-  <link rel="icon" type="image/png" href="/icon.png" />
   <link rel="stylesheet" href="/styles.css" />
 </head>
 
@@ -36,8 +35,14 @@
       <button id="btnLiveSync" class="icon-btn live-btn active" title="Automatically sync live graph changes from engagement.db">
         <span class="live-dot"></span> Live
       </button>
+      <button id="btnSuggestions" class="icon-btn sug-btn" title="Review pending flags, SSH keys, hashes &amp; PrivEsc tokens">
+        Queue <span id="sugCountBadge" class="sug-badge hidden">0</span>
+      </button>
       <button id="btnAutoLayout" class="icon-btn" title="Reset automatic node layout">Auto-Layout</button>
       <button id="btnFit" class="icon-btn" title="Fit graph to viewport">Fit</button>
+      <button id="btnExportReport" class="icon-btn" title="Export Markdown assessment report to report.md">
+        Export Report
+      </button>
       <button id="btnSaveEvidence" class="primary-btn" title="Save high-resolution PNG to evidence/ folder">
         Save PNG &rarr; evidence/
       </button>
@@ -48,6 +53,9 @@
   <!-- Query-First Landing View (Zero-clutter Empty Screen) -->
   <main id="landingView" class="landing-view">
     <div class="landing-top-right">
+      <button id="btnSuggestionsLanding" class="icon-btn sug-btn" title="Review pending loot &amp; flag suggestions">
+        Review Queue <span id="sugCountLanding" class="sug-badge hidden">0</span>
+      </button>
       <button id="btnThemeLanding" class="icon-btn">Theme</button>
     </div>
 
@@ -159,6 +167,26 @@
       <div id="inspBody" class="insp-body"></div>
     </aside>
   </section>
+
+  <!-- Modal / Drawer Triage Ουράς Προτάσεων (Suggestions Queue) -->
+  <div id="suggestionsModal" class="sug-modal-backdrop hidden">
+    <div class="sug-modal">
+      <div class="sug-modal-header">
+        <div>
+          <h3>Loot &amp; Evidence Review Queue</h3>
+          <p class="sug-modal-sub">Approve high-confidence flags, hashes, SSH keys &amp; PrivEsc tokens into engagement.db</p>
+        </div>
+        <button id="btnCloseSuggestions" class="icon-btn" title="Close">&times;</button>
+      </div>
+      <div class="sug-modal-toolbar">
+        <input id="sugTargetInput" type="text" class="search-input compact"
+          placeholder="Default Target IP / Host override (e.g. 10.10.10.5)" autocomplete="off" />
+        <button id="btnAcceptAllSug" class="primary-btn">Accept All</button>
+        <button id="btnRefreshSug" class="icon-btn">Rescan</button>
+      </div>
+      <div id="sugListBody" class="sug-list-body"></div>
+    </div>
+  </div>
 
   <div id="toast" class="toast hidden"></div>
   <script src="/app.js"></script>

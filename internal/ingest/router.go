@@ -15,9 +15,11 @@ import (
 
 	"github.com/Kontses/rakos/internal/engine"
 	"github.com/Kontses/rakos/internal/model"
+	"github.com/Kontses/rakos/internal/parser/bloodhound"
 	"github.com/Kontses/rakos/internal/parser/certipy"
 	"github.com/Kontses/rakos/internal/parser/ffuf"
 	"github.com/Kontses/rakos/internal/parser/gobuster"
+	"github.com/Kontses/rakos/internal/parser/kerbrute"
 	"github.com/Kontses/rakos/internal/parser/netexec"
 	"github.com/Kontses/rakos/internal/parser/nmap"
 	"github.com/Kontses/rakos/internal/parser/nmaptext"
@@ -48,6 +50,8 @@ const (
 	FormatNuclei      FileFormat = "nuclei"
 	FormatNetExec     FileFormat = "netexec"
 	FormatCertipy     FileFormat = "certipy"
+	FormatBloodHound  FileFormat = "bloodhound"
+	FormatKerbrute    FileFormat = "kerbrute"
 	FormatPotfile     FileFormat = "potfile"
 	FormatSecretsDump FileFormat = "secretsdump"
 	FormatS3          FileFormat = "s3"
@@ -142,6 +146,14 @@ func DetectFormat(path string, raw []byte) (FileFormat, error) {
 
 	ext := strings.ToLower(filepath.Ext(path))
 
+	// 0. Έλεγχος ZIP archive του BloodHound (bloodhound-python --zip / SharpHound .zip)
+	if complete, matched := bloodhound.InspectBloodHoundZip(path, trimmed); matched {
+		if !complete {
+			return FormatBloodHound, ErrFileIncomplete
+		}
+		return FormatBloodHound, nil
+	}
+
 	// 1. Check XML formats: Nmap XML (<nmaprun>) or S3 XML (<ListBucketResult> / <ListAllMyBucketsResult>)
 	if ext == ".xml" || bytes.HasPrefix(trimmed, []byte("<?xml")) ||
 		bytes.Contains(trimmed[:minInt(len(trimmed), 1024)], []byte("<nmaprun")) ||
@@ -179,22 +191,26 @@ func DetectFormat(path string, raw []byte) (FileFormat, error) {
 			return FormatUnknown, ErrUnsupportedFile
 		}
 
-		// Check single JSON document formats (ffuf -of json, certipy find -json, aws s3api / LocalStack JSON).
-		if trimmed[0] == '{' {
-			if !json.Valid(trimmed) {
+		// Check single JSON document formats (ffuf -of json, certipy find -json, bloodhound .json, aws s3api / LocalStack JSON).
+		trimmedNoBOM := bytes.TrimPrefix(trimmed, []byte{0xEF, 0xBB, 0xBF})
+		if len(trimmedNoBOM) > 0 && trimmedNoBOM[0] == '{' {
+			if !json.Valid(trimmedNoBOM) {
 				return FormatFfuf, ErrFileIncomplete
 			}
-			if certipy.LooksLikeCertipyJSON(trimmed) {
+			if certipy.LooksLikeCertipyJSON(trimmedNoBOM) {
 				return FormatCertipy, nil
 			}
-			if complete, matched := s3.LooksLikeS3(trimmed, cmdLine); matched {
+			if bloodhound.LooksLikeBloodHoundJSON(trimmedNoBOM) {
+				return FormatBloodHound, nil
+			}
+			if complete, matched := s3.LooksLikeS3(trimmedNoBOM, cmdLine); matched {
 				if !complete {
 					return FormatS3, ErrFileIncomplete
 				}
 				return FormatS3, nil
 			}
 			var probe map[string]json.RawMessage
-			if err := json.Unmarshal(trimmed, &probe); err == nil {
+			if err := json.Unmarshal(trimmedNoBOM, &probe); err == nil {
 				_, hasResults := probe["results"]
 				_, hasCmd := probe["commandline"]
 				_, hasCfg := probe["config"]
@@ -236,7 +252,15 @@ func DetectFormat(path string, raw []byte) (FileFormat, error) {
 		return FormatGobuster, nil
 	}
 
-	// 8. Έλεγχος AWS CLI S3 / HTTP S3 headers.
+	// 8. Έλεγχος Kerbrute (userenum, passwordspray, bruteuser).
+	if complete, matched := kerbrute.LooksLikeKerbrute(trimmed, cmdLine); matched {
+		if !complete {
+			return FormatKerbrute, ErrFileIncomplete
+		}
+		return FormatKerbrute, nil
+	}
+
+	// 9. Έλεγχος AWS CLI S3 / HTTP S3 headers.
 	if complete, matched := s3.LooksLikeS3(trimmed, cmdLine); matched {
 		if !complete {
 			return FormatS3, ErrFileIncomplete
@@ -335,6 +359,10 @@ func (r *Router) IngestFileWithCommand(ctx context.Context, filePath string, exp
 		res, err = r.eng.IngestStreamingJSONL(ctx, body, meta, netexec.Parse)
 	case FormatCertipy:
 		res, err = r.eng.IngestSnapshot(ctx, body, meta, certipy.Parse)
+	case FormatBloodHound:
+		res, err = r.eng.IngestSnapshot(ctx, body, meta, bloodhound.Parse)
+	case FormatKerbrute:
+		res, err = r.eng.IngestSnapshot(ctx, body, meta, kerbrute.Parse)
 	case FormatPotfile:
 		res, err = r.eng.IngestStreamingJSONL(ctx, body, meta, potfile.Parse)
 	case FormatSecretsDump:

@@ -5,12 +5,17 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"net"
 	"os"
+	"path/filepath"
+	"sort"
 	"strings"
 	"text/tabwriter"
 
+	"github.com/Kontses/rakos/internal/canon"
 	"github.com/Kontses/rakos/internal/engine"
 	"github.com/Kontses/rakos/internal/importer/nxcdb"
+	"github.com/Kontses/rakos/internal/store"
 )
 
 func (a *App) cmdAddDispatcher(ctx context.Context, dbPath string, args []string) error {
@@ -423,13 +428,14 @@ func (a *App) cmdImportNXC(ctx context.Context, dbPath string, args []string) er
 	fs.SetOutput(a.Err)
 	subnet := fs.String("subnet", "", "optional CIDR scope filter (e.g. 10.10.10.0/24) to avoid cross-engagement pollution")
 	host := fs.String("host", "", "optional single host IP filter")
+	workspace := fs.String("workspace", "", "NetExec workspace name inside ~/.nxc/workspaces/ (auto-detected from nxc.conf if omitted)")
+	nxcDir := fs.String("nxc-dir", "", "custom NetExec root directory (defaults to ~/.nxc or $NXC_HOME)")
+	autoFlag := fs.Bool("auto", false, "auto-discover all protocol DBs from ~/.nxc/workspaces/ (default when no path is given)")
+	unscoped := fs.Bool("unscoped", false, "import all records without active engagement scope filtering")
 	if err := fs.Parse(reorderFlagsFirst(args)); err != nil {
 		return err
 	}
-	if fs.NArg() == 0 {
-		return errors.New("usage: rakos import-nxc <path_to_smb.db> [--subnet 10.10.10.0/24] [--host 10.10.10.5]")
-	}
-	nxcPath := fs.Arg(0)
+	_ = autoFlag
 
 	st, eng, err := openEngine(dbPath)
 	if err != nil {
@@ -437,16 +443,156 @@ func (a *App) cmdImportNXC(ctx context.Context, dbPath string, args []string) er
 	}
 	defer st.Close()
 
-	res, err := nxcdb.Import(ctx, eng, nxcPath, nxcdb.Filter{
-		SubnetCIDR: *subnet,
-		HostIP:     *host,
-	})
-	if err != nil {
-		return err
+	// Συλλογή των SQLite αρχείων προς εισαγωγή (είτε ρητό αρχείο/φάκελος είτε auto-discovery από ~/.nxc/workspaces/).
+	var dbFiles []string
+	wsLabel := ""
+	isAutoDiscovery := fs.NArg() == 0
+
+	if !isAutoDiscovery {
+		argPath := expandHomePath(fs.Arg(0))
+		info, sErr := os.Stat(argPath)
+		if sErr != nil {
+			return sErr
+		}
+		if info.IsDir() {
+			entries, rErr := os.ReadDir(argPath)
+			if rErr != nil {
+				return rErr
+			}
+			for _, e := range entries {
+				if !e.IsDir() && strings.HasSuffix(strings.ToLower(e.Name()), ".db") {
+					dbFiles = append(dbFiles, filepath.Join(argPath, e.Name()))
+				}
+			}
+			sort.Strings(dbFiles)
+		} else {
+			dbFiles = []string{argPath}
+		}
+	} else {
+		var dErr error
+		wsLabel, dbFiles, dErr = nxcdb.DiscoverWorkspaceDBs(expandHomePath(*nxcDir), *workspace)
+		if dErr != nil {
+			return dErr
+		}
 	}
-	fmt.Fprintf(a.Out, "NetExec DB import completed (%s) -> hosts: %d, identities: %d, shares: %d [%s]\n",
-		nxcPath, res.HostsImported, res.UsersImported, res.SharesImported, res.EvidenceID)
+
+	if len(dbFiles) == 0 {
+		return errors.New("no NetExec SQLite .db files found to import")
+	}
+
+	filter := nxcdb.Filter{
+		SubnetCIDR: strings.TrimSpace(*subnet),
+		HostIP:     strings.TrimSpace(*host),
+	}
+
+	// Αν δεν δόθηκε ρητό --subnet/--host ούτε --unscoped, εξάγουμε αυτόματα το scope από το ενεργό engagement
+	// ώστε το global ~/.nxc/workspaces/default να μη μολύνει ποτέ τη βάση με άσχετα παλιά targets.
+	if !*unscoped && filter.SubnetCIDR == "" && filter.HostIP == "" {
+		autoIPs, autoNets := deriveEngagementScopeForNXC(ctx, st)
+		if len(autoIPs) == 0 && len(autoNets) == 0 {
+			if isAutoDiscovery {
+				return fmt.Errorf(
+					"refusing unscoped auto-import from global NetExec workspace %q into an empty graph (pass --subnet <CIDR>, --host <IP>, set 'rakos guardrail set --in-scope <CIDR>', or pass --unscoped)",
+					wsLabel,
+				)
+			}
+		} else {
+			filter.AllowedIPs = autoIPs
+			filter.AllowedNets = autoNets
+		}
+	}
+
+	totalHosts, totalUsers, totalShares := 0, 0, 0
+	for _, p := range dbFiles {
+		res, iErr := nxcdb.Import(ctx, eng, p, filter)
+		if iErr != nil {
+			return iErr
+		}
+		totalHosts += res.HostsImported
+		totalUsers += res.UsersImported
+		totalShares += res.SharesImported
+		if len(dbFiles) == 1 || res.HostsImported > 0 || res.UsersImported > 0 || res.SharesImported > 0 {
+			fmt.Fprintf(a.Out, "NetExec DB import completed (%s) -> hosts: %d, identities: %d, shares: %d [%s]\n",
+				p, res.HostsImported, res.UsersImported, res.SharesImported, res.EvidenceID)
+		}
+	}
+	if len(dbFiles) > 1 {
+		fmt.Fprintf(a.Out, "Synced %d NetExec protocol DB(s) -> total hosts: %d, identities: %d, shares: %d\n",
+			len(dbFiles), totalHosts, totalUsers, totalShares)
+	}
 	return nil
+}
+
+// deriveEngagementScopeForNXC αντλεί αυτόματα τις γνωστές IPs και τα subnets του ενεργού engagement
+// από το guardrail `in_scope`, τους υπάρχοντες HOST/SUBNET κόμβους και το `$TARGET`.
+func deriveEngagementScopeForNXC(ctx context.Context, st *store.Store) (ips []string, cidrs []string) {
+	seenIP := make(map[string]bool)
+	seenCIDR := make(map[string]bool)
+
+	addToken := func(tok string) {
+		t := strings.TrimSpace(tok)
+		if t == "" {
+			return
+		}
+		if strings.Contains(t, "/") {
+			if _, parsedNet, err := net.ParseCIDR(t); err == nil {
+				norm := parsedNet.String()
+				if !seenCIDR[norm] {
+					seenCIDR[norm] = true
+					cidrs = append(cidrs, norm)
+				}
+			}
+			return
+		}
+		if canon.IsIPAddress(t) {
+			norm := canon.NormalizeHost(t)
+			if !seenIP[norm] {
+				seenIP[norm] = true
+				ips = append(ips, norm)
+			}
+		}
+	}
+
+	// 1. Guardrail in_scope (π.χ. "10.10.10.0/24, 172.16.10.5")
+	if gm, err := st.GuardrailsMap(ctx); err == nil {
+		if rawScope, ok := gm["in_scope"]; ok {
+			for _, part := range strings.FieldsFunc(rawScope, func(r rune) bool {
+				return r == ',' || r == ';' || r == ' ' || r == '\t' || r == '\n'
+			}) {
+				addToken(part)
+			}
+		}
+	}
+
+	// 2. Υπάρχοντες HOST κόμβοι & IP aliases στη βάση
+	if hosts, err := st.ListHostSummaries(ctx); err == nil {
+		for _, h := range hosts {
+			addToken(h.IPOrName)
+		}
+	}
+	if aRows, err := st.DB().QueryContext(ctx, `SELECT alias_value FROM aliases WHERE alias_type = 'ip'`); err == nil {
+		for aRows.Next() {
+			var v string
+			if aRows.Scan(&v) == nil {
+				addToken(v)
+			}
+		}
+		aRows.Close()
+	}
+
+	// 3. Υπάρχοντα SUBNET pivot routes
+	if pivots, err := st.ListPivots(ctx); err == nil {
+		for _, p := range pivots {
+			addToken(p.CIDR)
+		}
+	}
+
+	// 4. Ενεργό $TARGET αν είναι IP ή CIDR
+	addToken(TargetOrEnv(""))
+
+	sort.Strings(ips)
+	sort.Strings(cidrs)
+	return ips, cidrs
 }
 
 func (a *App) cmdAttach(ctx context.Context, dbPath string, args []string) error {

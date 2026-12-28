@@ -43,6 +43,16 @@ func (a *App) cmdDoctor(ctx context.Context, dbPath string, args []string) error
 		return err
 	}
 
+	rep, err := buildDoctorReport(ctx, dbPath)
+	if err != nil {
+		return err
+	}
+	return a.renderDoctorReport(rep, *asJSON)
+}
+
+// buildDoctorReport εκτελεί όλους τους διαγνωστικούς ελέγχους υγείας ώστε να χρησιμοποιείται
+// τόσο από το `rakos doctor` όσο και από το compact dashboard του σκέτου `rakos`.
+func buildDoctorReport(ctx context.Context, dbPath string) (DoctorReport, error) {
 	rep := DoctorReport{
 		DBPath: filepath.ToSlash(dbPath),
 	}
@@ -56,7 +66,7 @@ func (a *App) cmdDoctor(ctx context.Context, dbPath string, args []string) error
 			Summary: fmt.Sprintf("Database %s does not exist yet", dbPath),
 			Hint:    "Run 'rakos init .' or 'mktarget <name>' to initialize the workspace",
 		})
-		return a.renderDoctorReport(rep, *asJSON)
+		return rep, nil
 	}
 
 	if isDBWorldOrGroupAccessible(dbInfo) {
@@ -76,13 +86,13 @@ func (a *App) cmdDoctor(ctx context.Context, dbPath string, args []string) error
 
 	st, _, err := openEngine(dbPath)
 	if err != nil {
-		return err
+		return rep, err
 	}
 	defer st.Close()
 
 	stats, err := st.Stats(ctx)
 	if err != nil {
-		return err
+		return rep, err
 	}
 	evList, _ := st.ListAllEvidence(ctx)
 	lastIngest := "never"
@@ -237,7 +247,7 @@ func (a *App) cmdDoctor(ctx context.Context, dbPath string, args []string) error
 		}
 	}
 
-	return a.renderDoctorReport(rep, *asJSON)
+	return rep, nil
 }
 
 func (a *App) renderDoctorReport(rep DoctorReport, asJSON bool) error {

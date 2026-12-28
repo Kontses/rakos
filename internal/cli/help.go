@@ -7,7 +7,7 @@ import (
 
 // ManPageRoff is the embedded Linux manual page (man 1 rakos) so `rakos man`
 // works even when only the standalone static binary is installed.
-const ManPageRoff = `.TH RAKOS 1 "December 2026" "Rakos v1.1.0" "User Commands"
+const ManPageRoff = `.TH RAKOS 1 "December 2026" "Rakos v1.2.0" "User Commands"
 .SH NAME
 rakos \- local-first graph state and context engine for penetration testing
 .SH SYNOPSIS
@@ -18,7 +18,7 @@ rakos \- local-first graph state and context engine for penetration testing
 .SH DESCRIPTION
 Rakos captures explicit command-driven sessions (rakos run / rk) and passively ingests structured security tool outputs into a portable 0600 SQLite WAL database (engagement.db), tracks pinned scope/RoE guardrails and active analyst intents, checks live multi-hop tunnel health, and exposes a CLI, an MCP server, and a CSRF/DNS-rebinding-hardened localhost Graph UI.
 .SH KEY COMMANDS
-resume, guardrail, intent, run, watch (\-\-daemon), ingest, doctor, pivot (scan/route/clear\-tunnel), suggest/accept/reject, creds (\-\-reveal), gaps, triage, trace, ui, mcp, export.
+up, down, resume, guardrail, intent, run (rk), watch (\-\-daemon), ingest (nmap/bloodhound/kerbrute/certipy/nxc), import\-nxc, harvest (\-\-tmux), doctor, pivot, suggest/accept/reject, creds (\-\-reveal), gaps, triage, trace, ui, mcp, export.
 .SH SEE ALSO
 Run 'rakos --help' or 'rakos help <command>' for detailed subcommand usage.
 `
@@ -173,12 +173,17 @@ Examples:
 		return true
 
 	case "import-nxc":
-		a.printHelpBlock(`Usage: rakos import-nxc <db_path> [--subnet CIDR] [--host IP]
+		a.printHelpBlock(`Usage:
+  rakos import-nxc [--workspace <name>] [--subnet CIDR] [--host IP] [--unscoped]
+  rakos import-nxc <db_or_dir_path> [--subnet CIDR] [--host IP]
 
-Safely imports (read-only) hosts, identities, secrets, and shares from a NetExec SQLite database (e.g. smb.db), strictly filtered to your engagement scope.
+Safely imports (read-only) hosts, identities, secrets, and shares from NetExec SQLite databases (smb.db, ldap.db, winrm.db, mssql.db, ssh.db, rdp.db).
+When invoked with no path, Rakos automatically discovers the active workspace in ~/.nxc/workspaces/ and filters strictly to your active engagement scope (in_scope guardrail, known hosts/subnets, and $TARGET) to prevent cross-engagement pollution.
 
-Example:
-  rakos import-nxc ~/.nxc/workspaces/default/smb.db --subnet 10.10.10.0/24`)
+Examples:
+  rakos import-nxc
+  rakos import-nxc --subnet 10.10.10.0/24
+  rakos import-nxc ~/.nxc/workspaces/cpts/smb.db --subnet 172.16.10.0/24`)
 		return true
 
 	case "watch":
@@ -281,14 +286,39 @@ Multi-hop pivot discovery, live tunnel health, and route resolution:
   - 'rakos route <ip>' traverses the full multi-hop pivot chain, warns on DOWN tunnels, and prints ready-to-run proxychains / nmap / nxc commands.`)
 		return true
 
+	case "up", "down":
+		a.printHelpBlock(`Usage:
+  rakos up [dir] [--open] [--port 8484] [--no-ui] [--auto-attach] [--settle 750ms]
+  rakos down
+
+One-command live workspace lifecycle:
+  - 'rakos up' starts both the background fsnotify watcher daemon AND the offline localhost Graph UI in 1 second.
+  - 'mktarget <name> --live' creates a new target workspace and runs 'rakos up' immediately.
+  - 'rakos down' cleanly terminates the background watcher and Graph UI for the active workspace.`)
+		return true
+
+	case "harvest":
+		a.printHelpBlock(`Usage:
+  rakos harvest <logfile_or_dir...> [--target <ip_or_$TARGET>] [-i]
+  rakos harvest --tmux [--since 12h] [--target <ip_or_$TARGET>] [-i]
+
+Opt-in ANSI-clean shell & tmux transcript harvester:
+  Strips ANSI escape sequences, carriage-return spinners (\r), and backspaces, then extracts high-confidence artifacts into the safe review queue (.rakos/suggestions.json):
+  - Windows PrivEsc token privileges from 'whoami /priv' (SeImpersonatePrivilege, SeBackupPrivilege, etc.)
+  - SAM / NTDS NTLM hash lines & Mimikatz / Pypykatz console credentials
+  - Active shell footholds ('uid=0(root)', 'NT AUTHORITY\SYSTEM'), CTF/HTB/CPTS flags, SSH keys & 'net use' secrets
+  Pass -i (--interactive) to immediately step through queued items with [y/n/a/q].`)
+		return true
+
 	case "suggest", "suggestions", "accept", "reject":
 		a.printHelpBlock(`Usage:
   rakos suggest [--all] [--json]
+  rakos accept                        (Interactive [y/n/s/a/q] prompt without copy-pasting IDs)
   rakos accept <suggestion_id | --all> [--target <ip_or_$TARGET>]
   rakos reject <suggestion_id | --all>
 
 High-confidence loot & evidence extractor with a safe review queue (.rakos/suggestions.json):
-  Detects HTB/CTF/32-hex flags (user.txt, root.txt, flag.txt, command transcripts), shell access ('id' / 'NT AUTHORITY\SYSTEM' in transcripts), SSH/PEM private keys, .kdbx/.pfx/.ccache containers, 'net use' credentials, and .env / wp-config secrets without polluting engagement.db until explicitly accepted.`)
+  Detects HTB/CTF/CPTS/32-hex flags, shell access ('id' / 'NT AUTHORITY\SYSTEM'), 'whoami /priv' PrivEsc tokens, NTLM/Mimikatz hashes, SSH/PEM private keys, .kdbx/.pfx/.ccache containers, 'net use' credentials, and .env / wp-config secrets without polluting engagement.db until explicitly accepted.`)
 		return true
 
 	case "status", "hosts", "findings", "gaps", "trace", "note", "host":

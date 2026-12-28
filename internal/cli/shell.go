@@ -471,11 +471,14 @@ func (a *App) cmdTargetMk(ctx context.Context, args []string) error {
 	fs.SetOutput(a.Err)
 	shellEval := fs.Bool("shell-eval", false, "output 3 lines (dir, name, db) for shell hook consumption")
 	noAgy := fs.Bool("no-agy", false, "skip generating the Antigravity skill")
+	liveMode := fs.Bool("live", false, "immediately start background watcher + Graph UI (rakos up)")
+	upAlias := fs.Bool("up", false, "alias for --live")
+	openUI := fs.Bool("open", false, "open the Graph UI in browser when used with --live")
 	if err := fs.Parse(reorderFlagsFirst(args)); err != nil {
 		return err
 	}
 	if fs.NArg() == 0 {
-		return errors.New("usage: mktarget <IP | Name | Category/Target>")
+		return errors.New("usage: mktarget <IP | Name | Category/Target> [--live] [--open]")
 	}
 
 	absDir, targetName, err := ResolveMkTargetPath(fs.Arg(0), "", "")
@@ -499,6 +502,16 @@ func (a *App) cmdTargetMk(ctx context.Context, args []string) error {
 	}
 
 	dbPath := filepath.Join(absDir, "engagement.db")
+	if *liveMode || *upAlias {
+		var upArgs []string
+		if *openUI {
+			upArgs = append(upArgs, "--open")
+		}
+		if err := infoApp.cmdUp(ctx, dbPath, upArgs); err != nil {
+			return err
+		}
+	}
+
 	if *shellEval {
 		fmt.Fprintf(a.Out, "%s\n%s\n%s\n", absDir, targetName, dbPath)
 	}

@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="assets/rakos.png" width="128" height="128" alt="Rakos Logo" />
+  <img src="assets/rakos.png" width="180" height="180" alt="Rakos Logo" />
   <h1>Rakos</h1>
   <p><strong>Local-First Graph State &amp; Cognitive Context Engine for Penetration Testing</strong></p>
   <p>
@@ -18,10 +18,11 @@ During any Network, Web, or Active Directory assessment, dozens of tools leave b
 Named after *rakos* (a scrap/rag) and the **ragpicker** who pushes his cart collecting what others overlook, sorting out the noise, and keeping only what holds real value — **Rakos** gathers every artifact across your target workspace into a clean, portable SQLite attack graph (`engagement.db`), complete with **Pinned Scope/RoE Guardrails**, **Active Analyst Hypotheses (`Intents`)**, and **1-Command Session Handoffs (`rakos resume`)**.
 
 ## Why Use Rakos?
+* **Low-Friction Exam & Field UX (`rakos`, `rakos up/down`, Interactive `accept`):** Running bare `rakos` inside a target directory prints a live compact dashboard (Watcher/UI status, `resume` briefing, pending loot queue, and `doctor` warnings). `rakos up` (or `mktarget <name> --live`) launches the background watcher and Graph UI together in 1 second, and `rakos accept` reviews queued loot interactively (`[y/n/s/a/q]`).
 * **True Context Continuity (`Guardrails` + `Intents` + `Resume`):** Remembers not only what tools found, but *what your Rules of Engagement forbid* (e.g. lockout policies, out-of-scope CIDRs) and *what hypotheses you are actively testing* — ready after a 3-day break via `rakos resume`.
-* **Safe, Explicit Capture (`rk <cmd>` & `rakos watch`):** Never hijacks bare system binaries (`nmap`, `aws`, etc.) behind your back. Prefix recon commands explicitly with `rk` (2 characters) or run `rakos watch --daemon` for deterministic, zero-hallucination parsing.
+* **Safe, Explicit Capture (`rk <cmd>`, `rakos up` & `rakos harvest`):** Never hijacks bare system binaries (`nmap`, `aws`, etc.) behind your back. Prefix recon commands explicitly with `rk` (2 characters), auto-sync scoped NetExec workspaces (`rakos import-nxc`), or harvest `whoami /priv`, NTLM/Mimikatz hashes, and flags from raw shells/tmux logs (`rakos harvest`).
 * **Analyst Triage Protection (State Lattice):** Findings marked `VERIFIED`, `FALSE_POSITIVE`, or `OUT_OF_SCOPE` lock at Rank 3 and are never overwritten by repeat scans.
-* **Guardrail-Pinned `MCP` & Hardened Offline `Graph UI`:** Exposes token-budgeted context with pinned RoE guardrails over MCP (`[REDACTED]` secrets by default) alongside an optional, CSRF/DNS-rebinding-hardened `127.0.0.1` Graph Explorer.
+* **Guardrail-Pinned `MCP` & Bidirectional Offline `Graph UI`:** Exposes token-budgeted context with pinned RoE guardrails over MCP (`[REDACTED]` secrets by default) alongside a CSRF/DNS-rebinding-hardened `127.0.0.1` Graph Explorer featuring 1-click Finding/Host triage, live Loot Queue approval, and Markdown report export.
 
 ---
 
@@ -29,10 +30,10 @@ Named after *rakos* (a scrap/rag) and the **ragpicker** who pushes his cart coll
 
 | Layer | What It Covers | How It Works |
 | :--- | :--- | :--- |
-| **Cognitive Core** | Scope boundaries (`in_scope`, `out_of_scope`), AD `lockout_policy`, `rate_limit`, active analyst hypotheses (`Intents`), session resume | `rakos guardrail set`, `rakos intent add/done`, `rakos resume`. Out-of-scope CIDRs/IPs/FQDNs are deterministically excluded from `gaps` and pinned to every MCP call. |
-| **Tier 1: Deterministic Ingest** | `Nmap` (`-oA`/`-oX` + fallback `.nmap`/`.gnmap`), `ffuf` (`-of json`), `Gobuster` (`vhost`/`dir`/`dns`), `Nuclei` (`-jsonl`), `NetExec` (`--log`, `--sam`/`--ntds` & scoped SQLite DB), `S3-Compatible Storage` (S3 XML, MinIO, LocalStack), `Impacket` (`secretsdump`), `Certipy` (`-json`), `Hashcat` (`.potfile`) | Explicit capture (`rk <cmd>` / `rakos run -- <cmd>`), passive watching (`rakos watch --daemon`), or manual `rakos ingest`. `.potfile` entries upgrade matching hashes to `[CRACKED]` in `O(1)`. |
+| **Cognitive Core** | Scope boundaries (`in_scope`, `out_of_scope`), AD `lockout_policy`, `rate_limit`, active analyst hypotheses (`Intents`), session resume | Bare `rakos` (live dashboard), `rakos guardrail set`, `rakos intent add/done`, `rakos resume`. Out-of-scope CIDRs/IPs/FQDNs are deterministically excluded from `gaps` and pinned to every MCP call. |
+| **Tier 1: Deterministic Ingest** | `Nmap` (`-oA`/`-oX` + fallback `.nmap`/`.gnmap`), `BloodHound` (`.json` & `.zip` bundles), `Kerbrute`, `Certipy` (`-json`), `NetExec` (`--log`, `--sam`/`--ntds` & auto-scoped `~/.nxc/workspaces/*.db`), `Impacket` (`secretsdump`), `ffuf` (`-of json`), `Gobuster` (`vhost`/`dir`/`dns`), `Nuclei` (`-jsonl`), `S3-Compatible Storage` (S3 XML, MinIO, LocalStack), `Hashcat` (`.potfile`) | Explicit capture (`rk <cmd>` / `rakos run -- <cmd>`), live workspace mode (`rakos up`), auto-scoped `rakos import-nxc`, or manual `rakos ingest`. `.potfile` entries upgrade matching hashes to `[CRACKED]` in `O(1)`. |
 | **Tier 2: Micro-CLI & Live Pivots** | Identities, secrets, SSH keys, shells, VHosts, findings, `127.0.0.1` ports, multi-hop Ligolo/Chisel/SOCKS chains with **live `UP`/`DOWN` tunnel health** | `rakos pivot scan` (`--from-file --apply`), `rakos route <ip>`, `rakos pivot clear-tunnel`, `rakos host rm`, and `rakos add <identity\|secret\|access\|vhost\|finding\|pivot\|local-port>`. |
-| **Tier 3: Artifacts & Review Queue** | LinPEAS, WinPEAS, `.kdbx`, `.env`/`wp-config`, SSH keys, CTF/HTB flags, transcript shell access | High-confidence review queue (`rakos suggest` / `accept` / `reject`), SHA-256 attachment (`rakos attach`), and selective promotion (`rakos promote`). |
+| **Tier 3: Artifacts, Shell Harvest & Queue** | Raw reverse-shell / `tmux` logs (`whoami /priv` PrivEsc tokens, SAM/Mimikatz NTLM hashes), LinPEAS, WinPEAS, `.kdbx`, `.env`/`wp-config`, SSH keys, CTF/HTB/CPTS flags | ANSI-clean shell harvester (`rakos harvest <log>` / `--tmux -i`), interactive review queue (`rakos accept` `[y/n/s/a/q]` or Graph UI `Queue`), SHA-256 attachment (`rakos attach`), and selective promotion (`rakos promote`). |
 
 ---
 
@@ -55,8 +56,8 @@ sudo apt update && sudo apt install --only-upgrade rakos
 
 ### Option 2: Direct `.deb` Package (GitHub Releases)
 ```bash
-curl -fsSLO https://github.com/Kontses/rakos/releases/latest/download/rakos_1.1.0_amd64.deb
-sudo dpkg -i rakos_1.1.0_amd64.deb
+curl -fsSLO https://github.com/Kontses/rakos/releases/latest/download/rakos_1.2.0_amd64.deb
+sudo dpkg -i rakos_1.2.0_amd64.deb
 ```
 *(For ARM64 / Apple Silicon Kali VMs, replace `amd64` with `arm64`.)*
 
@@ -89,31 +90,33 @@ command -v rakos >/dev/null 2>&1 && eval "$(rakos shell zsh)"
 
 ### 2. End-to-End Engagement Workflow
 ```bash
-# 1. Create or switch into a target workspace anywhere under ~/Targets (supports <TAB> completion)
-mktarget Clients/Acme/CorpAD
+# 1. Create a live target workspace anywhere under ~/Targets (starts watcher + Graph UI in 1s!)
+mktarget Clients/Acme/CorpAD --live --open
 
-# 2. Pin Scope & Rules of Engagement (enforced in 'gaps' and pinned to every AI MCP call!)
+# 2. Pin Scope & Rules of Engagement (enforced in 'gaps', 'import-nxc' & pinned to every AI MCP call!)
 rakos guardrail set --in-scope "10.10.10.0/24, 172.16.10.0/24" \
   --out-of-scope "10.10.10.254, *.prod-pay.corp.local" \
   --lockout "Max 3 failed logins / 30m — NO password spraying"
 
-# 3. Start background watcher & capture recon explicitly with 'rk'
-rakos watch --daemon
+# 3. Capture recon explicitly with 'rk' + ingest BloodHound (.zip/.json) & auto-scoped NetExec DBs
 rk nmap -sC -sV 10.10.10.5
-rk ffuf -u http://10.10.10.5/FUZZ -w common.txt
-rk curl -s http://s3.corp.local/
+rk kerbrute userenum -d corp.local --dc 10.10.10.5 users.txt
+rakos ingest recon/20261228_bloodhound.zip
+rakos import-nxc
 
-# 4. Track your active hypotheses (Intents) as you investigate
-rakos intent add "Test LFI on /view?file= to extract MinIO credentials" --target 10.10.10.5 --priority high
-rakos intent done int_a1b2 --promote --severity critical -m "Extracted root keys -> RCE"
+# 4. Harvest raw reverse-shell / tmux logs (whoami /priv, NTLM hashes, flags) & triage interactively
+rakos harvest --tmux -i
+rakos accept
 
-# 5. Multi-hop pivot discovery, live tunnel health & proxychains routing
+# 5. Track hypotheses (Intents) & multi-hop pivot routes with live UP/DOWN tunnel health
+rakos intent add "Abuse SeImpersonatePrivilege on IIS foothold" --target 10.10.10.5 --priority high
 rakos pivot scan --from-file loot/ipconfig.txt --via 10.10.10.5 --tool chisel --proxy socks5://127.0.0.1:1080 --apply
 rakos route 172.16.10.20
 
-# 6. Next day: instant 1-screen context handoff (flags dead tunnels, active intents & top gaps!)
+# 6. Anytime or next day: run bare 'rakos' for the 1-screen live engagement dashboard, and 'rakos down' when done
 settarget CorpAD
-rakos resume
+rakos
+rakos down
 ```
 
 ### 3. AI Agent (`MCP`) Setup (Antigravity `agy`, Claude Code, Cursor, OpenCode, Ollama)
@@ -138,23 +141,26 @@ Run `rakos --help`, `rakos <command> --help`, or `man rakos` for full flag detai
 
 | Command | Description |
 | :--- | :--- |
+| `rakos` *(no args)* | Live compact engagement dashboard (Watcher/UI status, `resume` handoff, pending suggestions & `doctor` warnings). |
+| `rakos up [--open]` / `rakos down` | Start or stop the background workspace watcher + offline Graph UI in 1 second (`mktarget <name> --live`). |
 | `rakos resume [--json]` | 1-screen session handoff: guardrails, footholds, live tunnel health (`UP`/`DOWN`), intents, recent runs & top gaps. |
 | `rakos guardrail [set\|list\|rm\|clear]` | Pin engagement scope & RoE (`--in-scope`, `--out-of-scope`, `--lockout`, `--rate-limit`, `--rules`). |
 | `rakos intent [add\|list\|done\|block\|drop]` | Track active analyst hypotheses linked to graph nodes (`done --promote` creates a `VERIFIED` finding). |
-| `rakos run [--] <cmd> [args...]` | Explicit capture (`rk <cmd>`): inject output flags (`-oX`/`-of json`/`-jsonl`/`--log`), save transcript & ingest. |
-| `rakos watch [dir] [--daemon\|--status\|--stop]` | Passively watch workspace directories (foreground or detached daemon) and auto-ingest settled outputs. |
-| `rakos ingest <path>` | Deterministically parse files/directories (`nmap`, `ffuf`, `gobuster`, `nuclei`, `nxc`, `s3`, `secretsdump`, `certipy`, `potfile`). |
-| `rakos import-nxc <db> [--subnet C]` | Read-only scoped import from a NetExec SQLite database. |
+| `rakos run [--] <cmd> [args...]` | Explicit capture (`rk <cmd>`): inject output flags (`-oX`/`-of json`/`-jsonl`/`--log`/`-o`), save transcript & ingest. |
+| `rakos ingest <path>` | Deterministically parse files/directories (`nmap`, `bloodhound` `.json`/`.zip`, `kerbrute`, `certipy`, `nxc`, `secretsdump`, `ffuf`, `gobuster`, `nuclei`, `s3`, `potfile`). |
+| `rakos import-nxc [db] [--subnet C]` | Auto-scoped read-only sync from `~/.nxc/workspaces/*.db` (strictly filtered to active engagement scope). |
+| `rakos harvest <log...> \| --tmux [-i]` | ANSI-clean loot harvester (`whoami /priv`, SAM/Mimikatz NTLM hashes, flags, SSH keys, shells) from raw shell/tmux logs. |
+| `rakos accept [id \| --all]` / `suggest` / `reject` | Interactive `[y/n/s/a/q]` review (or batch commit/reject) of queued items in `.rakos/suggestions.json`. |
+| `rakos watch [dir] [--daemon\|--status\|--stop]` | Fine-grained workspace watcher controls (`--auto-attach`, `--settle`, `--ui`). |
 | `rakos status` / `hosts` / `creds [--reveal]` | Graph summary, host inventory, and redacted-by-default credentials (`--reveal` for cleartext). |
 | `rakos findings` / `gaps` / `trace [target]` | Categorized findings, intent- & guardrail-aware coverage gaps, and cycle-safe subgraphs. |
 | `rakos pivot <scan\|list\|route\|clear-tunnel>` | Discover tunnels/NICs, inspect live `UP`/`DOWN` tunnel health, clear stale sessions, or print `proxychains` routes. |
 | `rakos triage <verify\|fp\|oos> <id>` | Lock finding/edge status at Rank 3 of the State Lattice (shorthands: `verify`, `fp`, `oos`). |
-| `rakos suggest` / `accept` / `reject` | Review queue (`.rakos/suggestions.json`) for auto-detected flags, SSH keys, `.kdbx` vaults, and config secrets. |
 | `rakos add <identity\|secret\|access\|vhost\|finding\|pivot\|local-port>` | Fast one-line manual graph mutations. |
 | `rakos host <set-access\|merge\|rm>` | Update host shell level, merge dual-homed NICs, or prune stale lab IPs. |
 | `rakos attach <file>` / `promote <art>` | Attach raw artifacts with SHA-256 and promote confirmed vectors into `VERIFIED` findings. |
 | `rakos doctor [--json]` | Audit DB permissions, watcher/UI health, dead pivot tunnels, unparsed `recon/` files, and `nmap` setcap pitfalls. |
-| `rakos ui [--port 8484] [--open]` | Offline 60fps Graph UI bound to `127.0.0.1` (hardened with `Host`, `Origin` & `X-Rakos-Token` protection). |
+| `rakos ui [--port 8484] [--open]` | Offline 60fps Graph UI on `127.0.0.1` with 1-click Finding/Host triage, Loot Queue approval & Markdown report export. |
 | `rakos mcp` / `rakos export [-o report.md]` | Start the stdio JSON-RPC 2.0 MCP server or export a SHA-256 provenance-backed Markdown report. |
 | `rakos init` / `target` / `shell` / `update` | Initialize workspace, manage `~/Targets` directories, emit safe shell hooks, or upgrade source installs. |
 
@@ -174,6 +180,6 @@ Run `rakos --help`, `rakos <command> --help`, or `man rakos` for full flag detai
 
 1. **Never Commit Engagement Data:** Keep all target workspaces outside the Git repo (`~/Targets/`). Never commit `engagement.db`, `recon/`, `loot/`, or `evidence/`.
 2. **Preserve Unix (`LF`) Line Endings on Kali:** `git config core.autocrlf input && chmod +x scripts/*.sh`.
-3. **Verification Before PRs / Releases:** Keep code and docs clean, and ensure `gofmt`, `go vet ./...`, and `go test ./...` pass (`git tag v1.1.0 && git push origin v1.1.0` triggers signed `.deb` & APT publication via `.github/workflows/ci-release.yml`; see [docs/APT_MAINTAINER_GUIDE.md](docs/APT_MAINTAINER_GUIDE.md)).
+3. **Verification Before PRs / Releases:** Keep code and docs clean, and ensure `gofmt`, `go vet ./...`, and `go test ./...` pass (`git tag v1.2.0 && git push origin v1.2.0` triggers signed `.deb` & APT publication via `.github/workflows/ci-release.yml`; see [docs/APT_MAINTAINER_GUIDE.md](docs/APT_MAINTAINER_GUIDE.md)).
 
 See [DESIGN.md](DESIGN.md) for full architecture invariants and database schema specifications.

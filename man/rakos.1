@@ -1,4 +1,4 @@
-.TH RAKOS 1 "December 2026" "Rakos v1.1.0" "User Commands"
+.TH RAKOS 1 "December 2026" "Rakos v1.2.0" "User Commands"
 .SH NAME
 rakos \- local-first graph state and cognitive context engine for penetration testing
 .SH SYNOPSIS
@@ -16,7 +16,7 @@ It captures explicit tool executions (\fBrakos run\fR / \fBrk\fR) and passively 
 Pin engagement scope and Rules of Engagement (\fBrakos guardrail\fR), track active investigation hypotheses (\fBrakos intent\fR), and generate instant 1-screen session handoffs (\fBrakos resume\fR). Out-of-scope CIDRs, IPs, and FQDNs are deterministically excluded from coverage gaps and pinned to every MCP response.
 .TP
 .B Tier 1 (Deterministic Ingest)
-Pure parsers for Nmap XML (\fB\-oA\fR / \fB\-oX\fR) and text/gnmap, ffuf JSON (\fB\-of json\fR), Gobuster (\fBvhost\fR/\fBdir\fR/\fBdns\fR), Nuclei JSONL (\fB\-jsonl\fR), NetExec logs & scoped SQLite databases, S3-Compatible Object Storage (S3 XML / MinIO / LocalStack), Impacket secretsdump, Certipy ADCS JSON, and Hashcat/John potfiles (automatic O(1) hash-to-cleartext upgrade).
+Pure parsers for Nmap XML (\fB\-oA\fR / \fB\-oX\fR) and text/gnmap, BloodHound (\fB.json\fR & \fB.zip\fR), Kerbrute, Certipy ADCS JSON, NetExec logs & auto-scoped \fB~/.nxc/workspaces/\fR SQLite databases, Impacket secretsdump, ffuf JSON (\fB\-of json\fR), Gobuster (\fBvhost\fR/\fBdir\fR/\fBdns\fR), Nuclei JSONL (\fB\-jsonl\fR), S3-Compatible Object Storage (S3 XML / MinIO / LocalStack), and Hashcat/John potfiles (automatic O(1) hash-to-cleartext upgrade).
 .TP
 .B Tier 2 (Micro-CLI & Live Multi-Hop Pivots)
 Fast one-line commands (\fBrakos add\fR) for identities, secrets, shell access levels, virtual hosts (\fBvhost\fR), verified findings (\fBfinding\fR), internal 127.0.0.1 ports, and Ligolo/Chisel/SOCKS pivot routes with dynamic \fBUP\fR/\fBDOWN\fR tunnel health checks (\fBrakos pivot\fR / \fBrakos route\fR).
@@ -24,6 +24,12 @@ Fast one-line commands (\fBrakos add\fR) for identities, secrets, shell access l
 .B Tier 3 (Raw Artifacts & Review Queue)
 Review high-confidence extracted flags, SSH keys, secrets, and shell transcripts via \fBrakos suggest\fR/\fBaccept\fR/\fBreject\fR, attach raw files with SHA-256 provenance (\fBrakos attach\fR), and promote confirmed vectors into verified findings (\fBrakos promote\fR).
 .SH COMMANDS
+.TP
+.B (no arguments)
+When invoked inside an active target workspace, print a live compact dashboard combining Watcher/UI status, \fBrakos resume\fR, pending suggestions, and \fBrakos doctor\fR warnings.
+.TP
+.B up [\-\-open] [\-\-port \fI8484\fR] [\-\-no\-ui] | down
+Start or stop the background workspace watcher and localhost Graph UI in one command (also supported via \fBmktarget <name> \-\-live\fR).
 .TP
 .B resume [\-\-json]
 Print a 1-screen engagement handoff briefing: pinned guardrails, compromised hosts, live pivot tunnel health (\fBUP\fR/\fBDOWN\fR), active intents, recent activity, and top in-scope gaps.
@@ -52,8 +58,11 @@ Self-update source-installed Rakos binaries from GitHub. Safely refuses to overw
 .B ingest \fIfile_or_dir\fR
 Deterministically parse and ingest a structured scan file or directory recursively.
 .TP
-.B import\-nxc \fIdb_path\fR [\-\-subnet \fICIDR\fR] [\-\-host \fIIP\fR]
-Safely import hosts, users, and shares read-only from a NetExec SQLite database filtered to the current scope.
+.B import\-nxc [\fIdb_or_dir\fR] [\-\-workspace \fIname\fR] [\-\-subnet \fICIDR\fR] [\-\-host \fIIP\fR]
+Safely import hosts, users, hashes, and shares read-only from NetExec SQLite databases, automatically discovering \fB~/.nxc/workspaces/\fR and filtering strictly to the active engagement scope.
+.TP
+.B harvest \fIlogfile_or_dir...\fR | \-\-tmux [\-\-since \fI12h\fR] [\-\-target \fIIP\fR] [\-i]
+Strip ANSI escape codes and carriage-return spinners from raw shell or tmux logs and queue high-confidence \fBwhoami /priv\fR PrivEsc tokens, SAM/Mimikatz NTLM hashes, flags, SSH keys, and shell footholds.
 .TP
 .B watch [\fIdir\fR] [\-\-daemon | \-\-status | \-\-stop] [\-\-settle \fI750ms\fR] [\-\-ui]
 Passively watch workspace directories (foreground or detached daemon in \fB.rakos/\fR) and ingest settled files automatically.
@@ -64,8 +73,8 @@ Audit database permissions, watcher/UI health, dead pivot tunnels, unparsed \fBr
 .B pivot <scan | list | route \fItarget_ip\fR | clear\-tunnel [\fIcidr\fR|\-\-all]>
 Discover local tunnels/SOCKS health or dual-homed host NICs (\fB\-\-from\-file \-\-apply\fR), verify live \fBUP\fR/\fBDOWN\fR tunnel state, clear stale ephemeral tunnel bindings while preserving subnet topology, and compute multi-hop \fBproxychains\fR commands.
 .TP
-.B suggest [\-\-all] | accept \fIid|\-\-all\fR | reject \fIid|\-\-all\fR
-Scan \fBloot/\fR, \fBevidence/\fR, and transcripts for high-confidence flags, SSH private keys, \fB.kdbx\fR vaults, shell access, and config secrets using a review queue.
+.B suggest [\-\-all] | accept [\fIid|\-\-all\fR] | reject \fIid|\-\-all\fR
+Scan \fBloot/\fR, \fBevidence/\fR, and transcripts for high-confidence flags, SSH private keys, \fB.kdbx\fR vaults, PrivEsc tokens, NTLM hashes, shell access, and config secrets. Running bare \fBrakos accept\fR launches an interactive \fB[y/n/s/a/q]\fR prompt.
 .TP
 .B triage <verify|fp|oos|progress> \fIid\fR [\-m \fI"note"\fR]
 Lock a finding or edge in the State Precedence Lattice (\fBVERIFIED\fR, \fBFALSE_POSITIVE\fR, \fBOUT_OF_SCOPE\fR). Shorthands \fBrakos verify\fR, \fBfp\fR, and \fBoos\fR are also supported.

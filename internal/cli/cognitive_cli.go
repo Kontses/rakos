@@ -555,6 +555,55 @@ func (a *App) cmdResume(ctx context.Context, dbPath string, args []string) error
 	return nil
 }
 
+// cmdDashboard εκτελείται αυτόματα όταν ο χρήστης πληκτρολογεί σκέτο `rakos` μέσα σε ενεργό target workspace:
+// συνδυάζει live κατάσταση daemon/UI, συνοπτική αναφορά resume, εκκρεμή suggestions και ενεργά warnings του doctor.
+func (a *App) cmdDashboard(ctx context.Context, dbPath string) error {
+	_, _, _ = ScanAndEnqueueWorkspaceSuggestions(dbPath)
+
+	daemonSt, daemonAlive := ReadWatchDaemonState(dbPath)
+	watcherBadge := "STOPPED"
+	uiAddr := "127.0.0.1:8484"
+	if daemonAlive && daemonSt != nil {
+		watcherBadge = fmt.Sprintf("RUNNING (PID %d)", daemonSt.PID)
+		if daemonSt.UIAddr != "" {
+			uiAddr = daemonSt.UIAddr
+		}
+	}
+	uiBadge := "OFFLINE"
+	if probeUIHealth(uiAddr) {
+		uiBadge = fmt.Sprintf("ONLINE (http://%s)", uiAddr)
+	}
+
+	fmt.Fprintf(a.Out, "Live Workspace : Watcher %s | Graph UI %s\n", watcherBadge, uiBadge)
+	if !daemonAlive {
+		fmt.Fprintln(a.Out, "                 -> Tip: run 'rakos up' to start background watcher + Graph UI in 1s")
+	}
+	fmt.Fprintln(a.Out)
+
+	if err := a.cmdResume(ctx, dbPath, nil); err != nil {
+		return err
+	}
+
+	if docRep, dErr := buildDoctorReport(ctx, dbPath); dErr == nil {
+		var warns []CheckResult
+		for _, ch := range docRep.Checks {
+			// Αποφεύγουμε διπλή εκτύπωση για graph_state=0 αν μόλις έγινε init, ή για pivot_tunnels που ήδη φαίνονται στο resume.
+			if ch.Status == "WARN" && ch.Name != "pivot_tunnels" {
+				warns = append(warns, ch)
+			}
+		}
+		if len(warns) > 0 {
+			fmt.Fprintln(a.Out, "\n[!] Doctor Warnings:")
+			for _, w := range warns {
+				fmt.Fprintf(a.Out, "  ! %-24s %s\n", w.Name+":", w.Summary)
+			}
+		}
+	}
+
+	fmt.Fprintln(a.Out, "\nQuick Commands : rk <cmd> | rakos up / down | rakos accept | rakos ui --open | rakos help")
+	return nil
+}
+
 func readRecentCommandEvents(jsonlPath string, maxItems int) []CommandEvent {
 	f, err := os.Open(jsonlPath)
 	if err != nil {

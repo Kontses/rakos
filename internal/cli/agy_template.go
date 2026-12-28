@@ -22,8 +22,8 @@ You have access to the **Rakos** local graph state & context engine via the ` + 
    - ffuf / Gobuster: ` + "`rakos run -- ffuf -u http://<target>/FUZZ -w <wordlist>`" + ` or ` + "`rakos run -- gobuster vhost -u http://<domain> -w <wordlist> --append-domain`" + `
    - S3-Compatible Storage (MinIO / LocalStack / S3 XML): ` + "`rakos run -- curl -s http://<s3-vhost>/`" + ` or ` + "`rakos run -- aws s3 ls [s3://bucket] --endpoint-url http://<s3-vhost> --no-sign-request`" + `
    - Nuclei: ` + "`rakos run -- nuclei -u http://<target>`" + `
-   - NetExec: ` + "`rakos run -- nxc smb <target> -u <user> -p <pass> --shares`" + `
-   - Certipy: ` + "`rakos run -- certipy find -u <user>@<domain> -p <pass> -dc-ip <dc>`" + `
+   - NetExec: ` + "`rakos run -- nxc smb <target> -u <user> -p <pass> --shares`" + ` (or sync ` + "`~/.nxc/workspaces/`" + ` via ` + "`rakos import-nxc`" + `)
+   - Kerbrute / BloodHound / Certipy: ` + "`rakos run -- kerbrute userenum -d <domain> --dc <dc> <wordlist>`" + `, ` + "`rakos ingest <bloodhound.zip>`" + `, ` + "`rakos run -- certipy find -u <user>@<domain> -p <pass> -dc-ip <dc>`" + `
    - Hashcat: ` + "`hashcat ... --potfile-path loot/hashcat.potfile`" + `
 4. Track your investigation threads with ` + "`record_analyst_observation`" + ` (` + "`action: \"add_intent\"`" + ` / ` + "`\"update_intent\"`" + ` / ` + "`\"set_guardrail\"`" + `). Call ` + "`ingest_scan_output`" + ` if files were written outside ` + "`rakos run`" + `, run ` + "`rakos suggest`" + ` to review queued flags/keys/secrets, and use ` + "`export_markdown_report`" + ` for SHA-256 provenance-backed Markdown reports.
 5. Record confirmed vulnerabilities (` + "`add_finding`" + ` / ` + "`add_note`" + `), virtual hosts (` + "`add_vhost`" + `), shell access (` + "`set_host_access`" + `), Ligolo/SOCKS pivots (` + "`add_pivot`" + `), 127.0.0.1 ports (` + "`add_local_port`" + `), stale host cleanup (` + "`remove_host`" + `), and payloads/flags (` + "`attach_artifact`" + ` + ` + "`promote_artifact`" + `) via ` + "`record_analyst_observation`" + `. Never re-test items marked ` + "`FALSE_POSITIVE`" + ` or ` + "`OUT_OF_SCOPE`" + `.

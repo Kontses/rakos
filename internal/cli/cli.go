@@ -28,7 +28,7 @@ import (
 )
 
 // Version is the current release version of the Rakos binary (overridable via -ldflags "-X").
-var Version = "1.1.0"
+var Version = "1.2.0"
 
 // App executes Rakos command-line subcommands.
 type App struct {
@@ -50,6 +50,14 @@ func (a *App) Run(ctx context.Context, args []string) error {
 
 	explicitDB, rest := extractGlobalDBFlag(colorFiltered)
 	if len(rest) == 0 {
+		dbCandidate := explicitDB
+		if dbCandidate == "" {
+			dbCandidate = DiscoverDBPath("")
+		}
+		// Αν βρισκόμαστε ήδη σε ενεργό target workspace, το σκέτο `rakos` δείχνει το compact dashboard αντί για το μεγάλο --help.
+		if dbCandidate != "" && fileExists(dbCandidate) {
+			return a.cmdDashboard(ctx, dbCandidate)
+		}
 		a.printUsage()
 		return nil
 	}
@@ -90,6 +98,12 @@ func (a *App) Run(ctx context.Context, args []string) error {
 	switch sub {
 	case "init":
 		return a.cmdInit(ctx, dbPath, subArgs)
+	case "dashboard":
+		return a.cmdDashboard(ctx, dbPath)
+	case "up":
+		return a.cmdUp(ctx, dbPath, subArgs)
+	case "down":
+		return a.cmdDown(dbPath, subArgs)
 	case "resume":
 		return a.cmdResume(ctx, dbPath, subArgs)
 	case "guardrail", "guardrails", "roe", "scope":
@@ -140,6 +154,8 @@ func (a *App) Run(ctx context.Context, args []string) error {
 		return a.cmdAcceptSuggestion(ctx, dbPath, subArgs)
 	case "reject":
 		return a.cmdRejectSuggestion(dbPath, subArgs)
+	case "harvest":
+		return a.cmdHarvest(ctx, dbPath, subArgs)
 	case "import-nxc":
 		return a.cmdImportNXC(ctx, dbPath, subArgs)
 	case "attach":
@@ -1053,11 +1069,16 @@ func reorderFlagsFirst(args []string) []string {
 func isBooleanFlag(f string) bool {
 	switch f {
 	case "--json", "-json", "--verified", "-verified", "--expose-secrets", "-expose-secrets",
-		"--reveal", "-reveal", "--agy", "-agy", "--include-raw-secrets", "-include-raw-secrets",
-		"--verified-only", "-verified-only", "--open", "-open", "--ui", "-ui",
+		"--reveal", "-reveal", "--agy", "-agy", "--no-agy", "-no-agy", "--no-notes", "-no-notes",
+		"--include-raw-secrets", "-include-raw-secrets",
+		"--verified-only", "-verified-only", "--open", "-open", "--ui", "-ui", "--no-ui", "-no-ui",
+		"--live", "-live", "--up", "-up", "--shell-eval", "-shell-eval", "--plain", "-plain",
 		"--wrap", "-wrap", "--wrap-tools", "-wrap-tools",
 		"--daemon", "-daemon", "--status", "-status", "--stop", "-stop", "--auto-attach", "-auto-attach",
-		"--apply", "-apply", "--all", "-all", "--promote", "-promote":
+		"--apply", "-apply", "--all", "-all", "--promote", "-promote",
+		"--interactive", "-interactive", "-i", "--tmux", "-tmux",
+		"--auto", "-auto", "--unscoped", "-unscoped",
+		"--dry-run", "-dry-run", "--no-inject", "-no-inject", "--check", "-check", "--release", "-release":
 		return true
 	default:
 		return false
@@ -1152,35 +1173,37 @@ func minInt(a, b int) int {
 }
 
 func (a *App) printUsage() {
-	raw := `Rakos — Local-First Graph State & Context Engine (v1.1.0)
+	raw := `Rakos — Local-First Graph State & Context Engine (v1.2.0)
 
 Usage:
+  rakos                          Compact live engagement dashboard (when inside a target workspace)
   rakos [--db engagement.db] <command> [options]
 
+Daily Core Workflow (Low-Friction):
+  up [--open] [--port 8484]      Start background watcher + Graph UI in 1s (mktarget <name> --live)
+  down                           Stop background watcher + Graph UI cleanly
+  run [--] <cmd> [args...]       Explicit capture ('rk <cmd>'): inject output flags, save transcript & ingest
+  accept [id | --all]            Interactive [y/n/a/q] triage of pending flags, keys, hashes & PrivEsc tokens
+  ui [--open] [--port 8484]      Offline Graph Explorer with 1-click Finding, Host & Suggestion Triage
+
 Cognitive Core & Context Continuity:
-  resume [--json]                1-screen handoff: RoE guardrails, footholds, live tunnel health, intents & top gaps
+  resume [--json]                1-screen handoff: RoE guardrails, footholds, live tunnel health, intents & gaps
   guardrail [set|list|rm|clear]  Pin scope & Rules of Engagement (--out-of-scope, --lockout, --rate-limit, --rules)
-  intent [add|list|done|drop]    Track active analyst hypotheses linked to graph nodes (--promote to VERIFIED finding)
+  intent [add|list|done|drop]    Track active analyst hypotheses linked to graph nodes (--promote to VERIFIED)
 
-Capture & Deterministic Ingestion:
-  run [--] <cmd> [args...]       Explicit capture ('rk <cmd>'): inject output flags, save transcript & ingest on exit
-  watch [dir] [--daemon|--stop]  Passively watch workspace (--daemon, --status, --stop, --ui) & auto-ingest settled files
-  ingest <file_or_dir>           Ingest nmap, ffuf, gobuster, nuclei, nxc, s3-compatible, secretsdump, certipy, potfile
-  import-nxc <db> [--subnet C]   Read-only scoped import from a NetExec SQLite database
+Ingestion, Shell Harvesting & AD Sync:
+  ingest <file_or_dir>           Ingest nmap, bloodhound (.json/.zip), kerbrute, ffuf, gobuster, nuclei, nxc, certipy, secretsdump, potfile, s3
+  import-nxc [db] [--subnet C]   Auto-scoped read-only import from ~/.nxc/workspaces/ SQLite databases
+  harvest <log...> | --tmux [-i] ANSI-clean loot harvester (whoami /priv, NTLM/Mimikatz, flags, keys) from raw shell/tmux logs
+  watch [dir] [--daemon|--stop]  Fine-grained workspace watcher controls (--status, --auto-attach, --settle)
 
-Graph Queries, Multi-Hop Routing & Triage:
+Graph Queries, Multi-Hop Routing & Scripting:
   status / hosts / creds         Graph summary, host inventory, and redacted credentials (--reveal for cleartext)
   findings / gaps / trace <tgt>  Categorized findings, intent-aware coverage gaps, and token-budgeted subgraphs
   pivot <scan|list|route|down>   Live tunnel health (UP/DOWN), dual-homed NIC merge (--from-file) & proxychains routes
   triage <verify|fp|oos> <id>    Lock finding status at Rank 3 of the State Lattice (aliases: verify, fp, oos)
-  suggest / accept / reject      Review queue (.rakos/suggestions.json) for flags, SSH keys, secrets & shell transcripts
-
-Manual Graph Mutations, Reporting & Interfaces:
-  add <identity|secret|access|vhost|finding|pivot|local-port>
-  host <set-access|merge|rm>     Update host shell level, merge dual-homed NICs, or prune stale lab IPs
-  attach <file> / promote <art>  Attach raw artifacts with SHA-256 and promote confirmed vectors into findings
-  export [-o report.md]          Export Markdown assessment report with SHA-256 provenance (--verified-only)
-  mcp / ui / doctor              Stdio MCP server (agy / Ollama), hardened localhost Graph UI, and workspace audit
-  init / target / shell / update Workspace setup, path-aware ~/Targets hooks (mktarget/settarget/rk), and updates`
+  suggest [--all] / reject <id>  Inspect or reject items in .rakos/suggestions.json
+  add / host / attach / promote  Scriptable graph mutations, host management, SHA-256 artifacts & finding promotion
+  export [-o report.md] / mcp    Markdown report export (--verified-only), stdio MCP server, doctor, init, target, shell`
 	fmt.Fprintln(a.Out, ColorizeHelpText(raw, a.useColor))
 }

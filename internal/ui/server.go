@@ -17,12 +17,15 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 
 	"github.com/Kontses/rakos/internal/engine"
 	"github.com/Kontses/rakos/internal/model"
+	"github.com/Kontses/rakos/internal/report"
 	"github.com/Kontses/rakos/internal/store"
+	"github.com/Kontses/rakos/internal/suggest"
 )
 
 //go:embed static/*
@@ -105,6 +108,9 @@ func (s *Server) Handler() (http.Handler, error) {
 	mux.HandleFunc("/api/graph/host", s.handleHostFocus)
 	mux.HandleFunc("/api/node", s.handleNodeDetail)
 	mux.HandleFunc("/api/triage", s.handleTriage)
+	mux.HandleFunc("/api/suggestions", s.handleSuggestions)
+	mux.HandleFunc("/api/suggestions/action", s.handleSuggestionsAction)
+	mux.HandleFunc("/api/export-report", s.handleExportReport)
 	mux.HandleFunc("/api/save-evidence", s.handleSaveEvidence)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/" || r.URL.Path == "/index.html" {
@@ -258,20 +264,22 @@ func (s *Server) handleMeta(w http.ResponseWriter, r *http.Request) {
 	}
 	pivots, _ := st.ListPivots(r.Context())
 
-	// Υπολογισμός ελαφρού revision token ώστε το Live Sync του UI να ανιχνεύει αμέσως νέες εγγραφές ή αλλαγές triage
+	// Υπολογισμός ελαφρού revision token ώστε το Live Sync του UI να ανιχνεύει αμέσως νέες εγγραφές, αλλαγές triage ή νέα suggestions
 	var maxNodeSeen, maxEdgeSeen string
 	var statusSum int
 	_ = st.DB().QueryRowContext(r.Context(), `SELECT COALESCE(MAX(last_seen), '') FROM nodes`).Scan(&maxNodeSeen)
 	_ = st.DB().QueryRowContext(r.Context(), `SELECT COALESCE(MAX(last_seen), ''), COALESCE(SUM(status_rank), 0) FROM edges`).Scan(&maxEdgeSeen, &statusSum)
-	revision := fmt.Sprintf("n:%d|e:%d|ev:%d|rk:%d|%s|%s",
-		stats.TotalNodes, stats.TotalEdges, stats.TotalEvidence, statusSum, maxNodeSeen, maxEdgeSeen)
+	pendingSugs := suggest.CountPending(s.cfg.DBPath)
+	revision := fmt.Sprintf("n:%d|e:%d|ev:%d|rk:%d|ps:%d|%s|%s",
+		stats.TotalNodes, stats.TotalEdges, stats.TotalEvidence, statusSum, pendingSugs, maxNodeSeen, maxEdgeSeen)
 
 	writeJSONResp(w, map[string]any{
-		"db_path":        filepath.ToSlash(s.cfg.DBPath),
-		"target_env":     strings.TrimSpace(os.Getenv("TARGET")),
-		"stats":          stats,
-		"pivots_count":   len(pivots),
-		"graph_revision": revision,
+		"db_path":             filepath.ToSlash(s.cfg.DBPath),
+		"target_env":          strings.TrimSpace(os.Getenv("TARGET")),
+		"stats":               stats,
+		"pivots_count":        len(pivots),
+		"pending_suggestions": pendingSugs,
+		"graph_revision":      revision,
 	})
 }
 
@@ -543,6 +551,206 @@ func (s *Server) handleSaveEvidence(w http.ResponseWriter, r *http.Request) {
 	writeJSONResp(w, map[string]any{
 		"saved_path": filepath.ToSlash(fullPath),
 		"bytes":      len(pngBytes),
+	})
+}
+
+// handleSuggestions επιστρέφει την ουρά προτάσεων (.rakos/suggestions.json) με αποκρυμμένα μυστικά (OpSec-safe).
+func (s *Server) handleSuggestions(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeErr(w, http.StatusMethodNotAllowed, errors.New("only GET is allowed"))
+		return
+	}
+	showAll := r.URL.Query().Get("all") == "1"
+	skipScan := r.URL.Query().Get("scan") == "0"
+
+	var list []suggest.Item
+	var err error
+	if skipScan {
+		list, err = suggest.LoadQueue(s.cfg.DBPath)
+	} else {
+		_, list, err = suggest.ScanAndEnqueue(s.cfg.DBPath, suggest.ScanOptions{})
+	}
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+
+	pendingCnt := 0
+	var out []suggest.Item
+	for _, it := range list {
+		if it.Status == suggest.StatusPending {
+			pendingCnt++
+		}
+		if showAll || it.Status == suggest.StatusPending {
+			masked := it
+			if !s.cfg.IncludeRawSecrets {
+				masked.RawValue = ""
+			}
+			out = append(out, masked)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		return out[i].ID < out[j].ID
+	})
+	if out == nil {
+		out = []suggest.Item{}
+	}
+	writeJSONResp(w, map[string]any{
+		"pending_count": pendingCnt,
+		"items":         out,
+	})
+}
+
+// handleSuggestionsAction εκτελεί Accept / Reject προτάσεων μέσα από το Graph UI,
+// περνώντας 100% από το ίδιο domain engine layer με το CLI (`rakos accept` / `rakos reject`).
+func (s *Server) handleSuggestionsAction(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeErr(w, http.StatusMethodNotAllowed, errors.New("only POST is allowed"))
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 64*1024)
+	var req struct {
+		Action string `json:"action"` // "accept", "reject", "accept_all", "reject_all"
+		ID     string `json:"id"`
+		Target string `json:"target"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, fmt.Errorf("invalid JSON body: %w", err))
+		return
+	}
+
+	act := strings.ToLower(strings.TrimSpace(req.Action))
+	wantID := strings.TrimSpace(req.ID)
+	targetOverride := strings.TrimSpace(req.Target)
+
+	switch act {
+	case "accept", "reject":
+		if wantID == "" {
+			writeErr(w, http.StatusBadRequest, errors.New("id is required for accept/reject"))
+			return
+		}
+	case "accept_all", "reject_all":
+	default:
+		writeErr(w, http.StatusBadRequest, fmt.Errorf("unknown suggestion action %q", req.Action))
+		return
+	}
+
+	list, err := suggest.LoadQueue(s.cfg.DBPath)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+
+	isAccept := act == "accept" || act == "accept_all"
+	isAll := act == "accept_all" || act == "reject_all"
+
+	var st *store.Store
+	var eng *engine.Engine
+	if isAccept {
+		st, err = s.openStore()
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err)
+			return
+		}
+		defer st.Close()
+		eng = engine.New(st)
+	}
+
+	changed := 0
+	for i := range list {
+		it := &list[i]
+		if it.Status != suggest.StatusPending {
+			continue
+		}
+		if !isAll && it.ID != wantID {
+			continue
+		}
+		if isAccept {
+			effTarget := targetOverride
+			if effTarget == "" {
+				effTarget = it.TargetHint
+			}
+			if effTarget == "" {
+				effTarget = strings.TrimSpace(os.Getenv("TARGET"))
+			}
+			if cErr := suggest.CommitAccepted(r.Context(), eng, *it, effTarget); cErr != nil {
+				if !isAll {
+					writeErr(w, http.StatusBadRequest, cErr)
+					return
+				}
+				continue
+			}
+			it.Status = suggest.StatusAccepted
+			changed++
+		} else {
+			it.Status = suggest.StatusRejected
+			changed++
+		}
+	}
+
+	if changed == 0 && !isAll {
+		writeErr(w, http.StatusNotFound, fmt.Errorf("no PENDING suggestion matched %q", wantID))
+		return
+	}
+	if changed > 0 {
+		if err := suggest.SaveQueue(s.cfg.DBPath, list); err != nil {
+			writeErr(w, http.StatusInternalServerError, err)
+			return
+		}
+	}
+
+	remaining := 0
+	for _, it := range list {
+		if it.Status == suggest.StatusPending {
+			remaining++
+		}
+	}
+	writeJSONResp(w, map[string]any{
+		"ok":            true,
+		"changed":       changed,
+		"pending_count": remaining,
+	})
+}
+
+// handleExportReport παράγει την τεχνική αναφορά Markdown (report.md) απευθείας από το Graph UI.
+func (s *Server) handleExportReport(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeErr(w, http.StatusMethodNotAllowed, errors.New("only POST is allowed"))
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 32*1024)
+	var req struct {
+		VerifiedOnly bool   `json:"verified_only"`
+		Title        string `json:"title"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&req)
+
+	st, err := s.openStore()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	defer st.Close()
+
+	md, err := report.GenerateMarkdown(r.Context(), st, report.Options{
+		Title:             strings.TrimSpace(req.Title),
+		VerifiedOnly:      req.VerifiedOnly,
+		IncludeRawSecrets: s.cfg.IncludeRawSecrets,
+	})
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+
+	wsDir := filepath.Dir(s.cfg.DBPath)
+	reportPath := filepath.Join(wsDir, "report.md")
+	_ = os.WriteFile(reportPath, []byte(md), 0o600)
+
+	writeJSONResp(w, map[string]any{
+		"ok":         true,
+		"saved_path": filepath.ToSlash(reportPath),
+		"bytes":      len(md),
+		"markdown":   md,
 	})
 }
 

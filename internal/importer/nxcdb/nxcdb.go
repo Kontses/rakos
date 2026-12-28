@@ -6,7 +6,10 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"os"
 	"path/filepath"
+	"regexp"
+	"sort"
 	"strings"
 
 	"github.com/Kontses/rakos/internal/canon"
@@ -15,11 +18,62 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-// Filter restricts imports from global NetExec databases (~/.nxc/workspaces/*/smb.db)
-// strictly to the current engagement scope so stale lab hosts do not pollute the graph.
+// Filter περιορίζει τα imports από τις global βάσεις του NetExec (~/.nxc/workspaces/*/*.db)
+// αυστηρά στο scope του ενεργού engagement ώστε να μη μολύνεται ο γράφος από παλιά labs.
 type Filter struct {
-	SubnetCIDR string
-	HostIP     string
+	SubnetCIDR  string
+	HostIP      string
+	AllowedIPs  []string
+	AllowedNets []string
+}
+
+var iniWorkspaceRegex = regexp.MustCompile(`(?im)^\s*workspace\s*=\s*([^\s#;]+)`)
+
+// DiscoverWorkspaceDBs εντοπίζει αυτόματα το ενεργό workspace του NetExec (~/.nxc/nxc.conf -> ~/.nxc/workspaces/<ws>/*.db).
+func DiscoverWorkspaceDBs(nxcRoot, explicitWorkspace string) (string, []string, error) {
+	root := strings.TrimSpace(nxcRoot)
+	if root == "" {
+		if envRoot := strings.TrimSpace(os.Getenv("NXC_HOME")); envRoot != "" {
+			root = envRoot
+		} else if home, err := os.UserHomeDir(); err == nil && home != "" {
+			root = filepath.Join(home, ".nxc")
+		}
+	}
+	if root == "" {
+		return "", nil, fmt.Errorf("could not locate ~/.nxc directory")
+	}
+
+	ws := strings.TrimSpace(explicitWorkspace)
+	if ws == "" {
+		ws = "default"
+		if confBytes, err := os.ReadFile(filepath.Join(root, "nxc.conf")); err == nil {
+			if m := iniWorkspaceRegex.FindStringSubmatch(string(confBytes)); m != nil && strings.TrimSpace(m[1]) != "" {
+				ws = strings.TrimSpace(m[1])
+			}
+		}
+	}
+
+	wsDir := filepath.Join(root, "workspaces", ws)
+	entries, err := os.ReadDir(wsDir)
+	if err != nil {
+		return ws, nil, fmt.Errorf("NetExec workspace directory %s not found: %w", wsDir, err)
+	}
+
+	var dbs []string
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		nameLower := strings.ToLower(e.Name())
+		if strings.HasSuffix(nameLower, ".db") {
+			dbs = append(dbs, filepath.Join(wsDir, e.Name()))
+		}
+	}
+	sort.Strings(dbs)
+	if len(dbs) == 0 {
+		return ws, nil, fmt.Errorf("no SQLite .db files found inside %s", wsDir)
+	}
+	return ws, dbs, nil
 }
 
 // ImportResult summarizes the items imported from a NetExec SQLite database.
@@ -33,20 +87,47 @@ type ImportResult struct {
 // Import reads a NetExec SQLite database (e.g. smb.db, winrm.db, ldap.db) in read-only mode,
 // dynamically inspecting available tables and columns across nxc versions.
 func Import(ctx context.Context, eng *engine.Engine, nxcDBPath string, filter Filter) (ImportResult, error) {
-	var allowedNet *net.IPNet
-	if strings.TrimSpace(filter.SubnetCIDR) != "" {
-		_, parsedNet, err := net.ParseCIDR(strings.TrimSpace(filter.SubnetCIDR))
+	var allowedNets []*net.IPNet
+	addCIDR := func(raw string) error {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			return nil
+		}
+		_, parsedNet, err := net.ParseCIDR(trimmed)
 		if err != nil {
-			return ImportResult{}, fmt.Errorf("invalid --subnet CIDR: %w", err)
+			return fmt.Errorf("invalid CIDR %q: %w", trimmed, err)
 		}
-		allowedNet = parsedNet
+		allowedNets = append(allowedNets, parsedNet)
+		return nil
 	}
-	allowedIP := ""
-	if strings.TrimSpace(filter.HostIP) != "" {
-		if !canon.IsIPAddress(filter.HostIP) {
-			return ImportResult{}, fmt.Errorf("invalid --host IP: %q", filter.HostIP)
+	if err := addCIDR(filter.SubnetCIDR); err != nil {
+		return ImportResult{}, err
+	}
+	for _, c := range filter.AllowedNets {
+		if err := addCIDR(c); err != nil {
+			return ImportResult{}, err
 		}
-		allowedIP = canon.NormalizeHost(filter.HostIP)
+	}
+
+	allowedIPSet := make(map[string]bool)
+	addIP := func(raw string) error {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			return nil
+		}
+		if !canon.IsIPAddress(trimmed) {
+			return fmt.Errorf("invalid IP %q", trimmed)
+		}
+		allowedIPSet[canon.NormalizeHost(trimmed)] = true
+		return nil
+	}
+	if err := addIP(filter.HostIP); err != nil {
+		return ImportResult{}, err
+	}
+	for _, ip := range filter.AllowedIPs {
+		if err := addIP(ip); err != nil {
+			return ImportResult{}, err
+		}
 	}
 
 	dsn := fmt.Sprintf("file:%s?mode=ro&_pragma=busy_timeout(3000)", filepath.ToSlash(nxcDBPath))
@@ -97,7 +178,7 @@ func Import(ctx context.Context, eng *engine.Engine, nxcDBPath string, filter Fi
 						continue
 					}
 					ip := canon.NormalizeHost(ipRaw)
-					if !matchesScope(ip, allowedIP, allowedNet) {
+					if !matchesScope(ip, allowedIPSet, allowedNets) {
 						continue
 					}
 
@@ -224,7 +305,7 @@ func Import(ctx context.Context, eng *engine.Engine, nxcDBPath string, filter Fi
 	// 2. Read users / credentials table (if present).
 	secKeyByUserDBID := make(map[int64]string)
 	identKeyByUserDBID := make(map[int64]string)
-	hasScopeFilter := allowedIP != "" || allowedNet != nil
+	hasScopeFilter := len(allowedIPSet) > 0 || len(allowedNets) > 0
 
 	// If a scope filter is active, preload which user IDs link to in-scope hosts (admin_relations / loggedin_relations).
 	allowedUserIDs := make(map[int64]int64) // userID -> hostID
@@ -478,17 +559,22 @@ func inferProtoFromFilename(path string) (string, int) {
 	}
 }
 
-func matchesScope(ipStr, allowedIP string, allowedNet *net.IPNet) bool {
-	if allowedIP != "" && ipStr != allowedIP {
-		return false
+func matchesScope(ipStr string, allowedIPs map[string]bool, allowedNets []*net.IPNet) bool {
+	if len(allowedIPs) == 0 && len(allowedNets) == 0 {
+		return true
 	}
-	if allowedNet != nil {
-		parsed := net.ParseIP(ipStr)
-		if parsed == nil || !allowedNet.Contains(parsed) {
-			return false
+	if allowedIPs[ipStr] {
+		return true
+	}
+	parsed := net.ParseIP(ipStr)
+	if parsed != nil {
+		for _, n := range allowedNets {
+			if n.Contains(parsed) {
+				return true
+			}
 		}
 	}
-	return true
+	return false
 }
 
 func hasTable(ctx context.Context, db *sql.DB, name string) bool {

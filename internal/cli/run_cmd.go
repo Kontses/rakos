@@ -2,8 +2,6 @@ package cli
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,6 +14,7 @@ import (
 	"time"
 
 	"github.com/Kontses/rakos/internal/ingest"
+	"github.com/Kontses/rakos/internal/suggest"
 )
 
 // RunPlan περιγράφει το σχέδιο εκτέλεσης και auto-ingestion μιας εξωτερικής εντολής μέσω `rakos run`.
@@ -193,6 +192,18 @@ func BuildRunPlan(cmdArgv []string, outDir string, noInject, dryRun bool, now ti
 			plan.InjectedArgs = inj
 			plan.FinalArgv = append(plan.FinalArgv, inj...)
 			plan.ExpectedFiles = append(plan.ExpectedFiles, gbOut)
+		}
+
+	case "kerbrute":
+		if outFile, hasOut := inspectGobusterFlags(toolArgs); hasOut && outFile != "" {
+			plan.ExpectedFiles = append(plan.ExpectedFiles, outFile)
+			return plan
+		} else if !noInject && !hasOut && isKerbruteSubcommand(toolArgs) {
+			kbOut := filepath.Join(outDir, fmt.Sprintf("kerbrute_%s.log", ts))
+			inj := []string{"-o", kbOut}
+			plan.InjectedArgs = inj
+			plan.FinalArgv = append(plan.FinalArgv, inj...)
+			plan.ExpectedFiles = append(plan.ExpectedFiles, kbOut)
 		}
 	}
 
@@ -393,6 +404,21 @@ func isGobusterSubcommand(args []string) bool {
 		}
 		switch strings.ToLower(a) {
 		case "dir", "vhost", "dns":
+			return true
+		default:
+			return false
+		}
+	}
+	return false
+}
+
+func isKerbruteSubcommand(args []string) bool {
+	for _, a := range args {
+		if strings.HasPrefix(a, "-") {
+			continue
+		}
+		switch strings.ToLower(a) {
+		case "userenum", "passwordspray", "bruteuser", "bruteforce":
 			return true
 		default:
 			return false
@@ -632,18 +658,5 @@ func formatShellCommand(argv []string) string {
 // MaskSecretValue αποκρύπτει τα μυστικά by default στο `rakos creds`, δείχνοντας μέγεθος και SHA-256 fingerprint
 // ώστε ο αναλυτής να αναγνωρίζει κοινά passwords/keys χωρίς να διαρρέουν cleartext ή multi-line SSH keys στην οθόνη.
 func MaskSecretValue(secretType, val string) string {
-	if strings.TrimSpace(val) == "" {
-		return ""
-	}
-	sum := sha256.Sum256([]byte(val))
-	fp := hex.EncodeToString(sum[:4])
-
-	if strings.Contains(val, "\n") || strings.Contains(val, "PRIVATE KEY") {
-		label := strings.TrimSpace(secretType)
-		if label == "" {
-			label = "multiline_key"
-		}
-		return fmt.Sprintf("[REDACTED:%s %dB sha256:%s]", label, len(val), fp)
-	}
-	return fmt.Sprintf("[REDACTED:len=%d sha256:%s]", len(val), fp)
+	return suggest.MaskSecretValue(secretType, val)
 }

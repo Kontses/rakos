@@ -68,6 +68,11 @@
   const inspQuickActions = document.getElementById("inspQuickActions");
   const inspBody = document.getElementById("inspBody");
   const toastEl = document.getElementById("toast");
+  const sugCountBadge = document.getElementById("sugCountBadge");
+  const sugCountLanding = document.getElementById("sugCountLanding");
+  const suggestionsModal = document.getElementById("suggestionsModal");
+  const sugTargetInput = document.getElementById("sugTargetInput");
+  const sugListBody = document.getElementById("sugListBody");
   const csrfMetaEl = document.querySelector('meta[name="rakos-csrf-token"]');
   const sessionToken = csrfMetaEl ? csrfMetaEl.getAttribute("content") || "" : "";
 
@@ -187,7 +192,11 @@
         txt += ` • Target: ${data.target_env}`;
         metaTargetBadge.textContent = `🎯 ${data.target_env}`;
         metaTargetBadge.classList.remove("hidden");
+        if (sugTargetInput && !sugTargetInput.value) {
+          sugTargetInput.value = data.target_env;
+        }
       }
+      updateSuggestionsBadges(typeof data.pending_suggestions === "number" ? data.pending_suggestions : 0);
       if (data.graph_revision) {
         state.lastRevision = data.graph_revision;
       }
@@ -211,6 +220,7 @@
       const meta = await res.json();
       if (meta.graph_revision && state.lastRevision && meta.graph_revision !== state.lastRevision) {
         state.lastRevision = meta.graph_revision;
+        updateSuggestionsBadges(typeof meta.pending_suggestions === "number" ? meta.pending_suggestions : 0);
         await refreshCurrentLensInPlace(true);
       } else if (meta.graph_revision && !state.lastRevision) {
         state.lastRevision = meta.graph_revision;
@@ -1422,6 +1432,148 @@
   document.getElementById("btnThemeToggle").addEventListener("click", toggleTheme);
   document.getElementById("btnThemeLanding").addEventListener("click", toggleTheme);
   document.getElementById("btnClosePanel").addEventListener("click", closeInspector);
+
+  // ============================================================================
+  // 1-Click Suggestions Queue Triage & Report Export (Bidirectional UI)
+  // ============================================================================
+  function updateSuggestionsBadges(count) {
+    [sugCountBadge, sugCountLanding].forEach((el) => {
+      if (!el) return;
+      el.textContent = String(count);
+      el.classList.toggle("hidden", count <= 0);
+    });
+  }
+
+  async function openSuggestionsModal(forceRescan = true) {
+    if (!suggestionsModal || !sugListBody) return;
+    suggestionsModal.classList.remove("hidden");
+    sugListBody.innerHTML = `<div class="mini-sub">Scanning workspace review queue...</div>`;
+    await loadSuggestionsList(forceRescan);
+  }
+
+  function closeSuggestionsModal() {
+    if (suggestionsModal) {
+      suggestionsModal.classList.add("hidden");
+    }
+  }
+
+  async function loadSuggestionsList(rescan = false) {
+    if (!sugListBody) return;
+    try {
+      const url = rescan ? "/api/suggestions" : "/api/suggestions?scan=0";
+      const res = await apiFetch(url);
+      const data = await res.json();
+      if (!res.ok) {
+        sugListBody.innerHTML = `<div class="mini-sub">${escapeHTML(data.error || "Failed to load queue")}</div>`;
+        return;
+      }
+      const items = data.items || [];
+      updateSuggestionsBadges(data.pending_count || 0);
+      if (items.length === 0) {
+        sugListBody.innerHTML = `<div class="sug-empty">No pending items in review queue.</div>`;
+        return;
+      }
+      let html = "";
+      items.forEach((it) => {
+        const tgt = it.target_hint ? `Target: ${escapeHTML(it.target_hint)}` : "Target: (use default above)";
+        html += `
+          <div class="sug-item-card">
+            <div class="sug-item-top">
+              <span class="node-type-pill">${escapeHTML(String(it.kind || "loot").toUpperCase())}</span>
+              <span class="mini-sub">${escapeHTML(it.id)} • ${tgt}</span>
+            </div>
+            <div class="sug-item-preview">${escapeHTML(it.preview || "")}</div>
+            <div class="mini-sub">Source: ${escapeHTML(it.source_file || "-")}</div>
+            <div class="triage-bar">
+              <button class="triage-pill active-verified" data-sug-act="accept" data-sug-id="${escapeHTML(it.id)}">&#10003; Accept</button>
+              <button class="triage-pill active-fp" data-sug-act="reject" data-sug-id="${escapeHTML(it.id)}">&#10007; Reject</button>
+            </div>
+          </div>`;
+      });
+      sugListBody.innerHTML = html;
+
+      sugListBody.querySelectorAll("[data-sug-act]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          performSuggestionAction(btn.getAttribute("data-sug-act"), btn.getAttribute("data-sug-id"));
+        });
+      });
+    } catch (_) {
+      sugListBody.innerHTML = `<div class="mini-sub">Unable to query /api/suggestions</div>`;
+    }
+  }
+
+  async function performSuggestionAction(action, id = "") {
+    const target = sugTargetInput ? sugTargetInput.value.trim() : "";
+    try {
+      const res = await apiFetch("/api/suggestions/action", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action, id, target }),
+      });
+      const out = await res.json();
+      if (!res.ok) {
+        showToast(out.error || "Action failed (set a Target IP above if required)");
+        return;
+      }
+      updateSuggestionsBadges(out.pending_count || 0);
+      showToast(`Queue updated (${out.changed || 0} item(s))`);
+      await loadSuggestionsList(false);
+      await loadMeta();
+      if (state.currentLens) {
+        await refreshCurrentLensInPlace(false);
+      }
+    } catch (_) {
+      showToast("Failed to reach suggestion triage endpoint");
+    }
+  }
+
+  async function exportMarkdownReport() {
+    try {
+      const res = await apiFetch("/api/export-report", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ verified_only: false }),
+      });
+      const out = await res.json();
+      if (!res.ok) {
+        showToast(out.error || "Report export failed");
+        return;
+      }
+      if (out.markdown) {
+        const blob = new Blob([out.markdown], { type: "text/markdown;charset=utf-8" });
+        const dlUrl = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = dlUrl;
+        a.download = "report.md";
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(dlUrl);
+      }
+      showToast(`Exported report -> ${out.saved_path}`);
+    } catch (_) {
+      showToast("Error exporting report");
+    }
+  }
+
+  const btnSuggestions = document.getElementById("btnSuggestions");
+  const btnSuggestionsLanding = document.getElementById("btnSuggestionsLanding");
+  const btnCloseSuggestions = document.getElementById("btnCloseSuggestions");
+  const btnAcceptAllSug = document.getElementById("btnAcceptAllSug");
+  const btnRefreshSug = document.getElementById("btnRefreshSug");
+  const btnExportReport = document.getElementById("btnExportReport");
+
+  if (btnSuggestions) btnSuggestions.addEventListener("click", () => openSuggestionsModal(true));
+  if (btnSuggestionsLanding) btnSuggestionsLanding.addEventListener("click", () => openSuggestionsModal(true));
+  if (btnCloseSuggestions) btnCloseSuggestions.addEventListener("click", closeSuggestionsModal);
+  if (btnAcceptAllSug) btnAcceptAllSug.addEventListener("click", () => performSuggestionAction("accept_all"));
+  if (btnRefreshSug) btnRefreshSug.addEventListener("click", () => loadSuggestionsList(true));
+  if (btnExportReport) btnExportReport.addEventListener("click", exportMarkdownReport);
+  if (suggestionsModal) {
+    suggestionsModal.addEventListener("click", (ev) => {
+      if (ev.target === suggestionsModal) closeSuggestionsModal();
+    });
+  }
 
   if (btnLiveSync) {
     btnLiveSync.addEventListener("click", () => {

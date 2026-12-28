@@ -4,7 +4,7 @@
 # Example: ./scripts/build-deb.sh 1.0.0 amd64
 set -euo pipefail
 
-RAW_VERSION="${1:-1.1.0}"
+RAW_VERSION="${1:-1.2.0}"
 DEB_VERSION="${RAW_VERSION#v}"
 DEB_ARCH="${2:-amd64}"
 
@@ -91,10 +91,10 @@ Homepage: https://github.com/Kontses/rakos
 Installed-Size: ${INSTALLED_KB}
 Description: Local-first graph state and context engine for penetration testing
  Rakos (the ragpicker) passively ingests structured security tool outputs
- (Nmap, ffuf, Nuclei, NetExec, Certipy, Hashcat potfiles) into a portable
- SQLite WAL graph database (engagement.db). Includes path-aware target
- shell hooks (mktarget/settarget), an MCP server for AI agents, and an
- optional offline Graph Explorer UI.
+ (Nmap, BloodHound, Kerbrute, Certipy, NetExec, ffuf, Nuclei, Hashcat potfiles)
+ into a portable SQLite WAL graph database (engagement.db). Includes live
+ workspace lifecycle (rakos up/down), path-aware shell hooks, an MCP server
+ for AI agents, and a hardened offline Graph Explorer UI.
 EOF
 
 cat > "$PKG_DIR/DEBIAN/conffiles" <<'EOF'

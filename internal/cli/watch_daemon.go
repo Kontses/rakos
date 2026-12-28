@@ -1,7 +1,9 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
+	"flag"
 	"fmt"
 	"os"
 	"os/exec"
@@ -161,7 +163,7 @@ func (a *App) printWatchDaemonStatus(dbPath string, asJSON bool) error {
 		})
 	}
 	if st == nil {
-		fmt.Fprintln(a.Out, "Watcher Daemon : STOPPED (start with: rakos watch --daemon)")
+		fmt.Fprintln(a.Out, "Watcher Daemon : STOPPED (start with: rakos up)")
 		return nil
 	}
 	statusStr := "STOPPED (stale PID file)"
@@ -170,6 +172,9 @@ func (a *App) printWatchDaemonStatus(dbPath string, asJSON bool) error {
 	}
 	fmt.Fprintf(a.Out, "Watcher Daemon : %s\n", statusStr)
 	fmt.Fprintf(a.Out, "Watched Dir    : %s\n", st.WatchDir)
+	if st.UIAddr != "" {
+		fmt.Fprintf(a.Out, "Graph UI       : http://%s\n", st.UIAddr)
+	}
 	fmt.Fprintf(a.Out, "Log File       : %s\n", st.LogPath)
 	if rawLog, err := os.ReadFile(filepath.FromSlash(st.LogPath)); err == nil && len(rawLog) > 0 {
 		lines := strings.Split(strings.TrimSpace(string(rawLog)), "\n")
@@ -183,4 +188,95 @@ func (a *App) printWatchDaemonStatus(dbPath string, asJSON bool) error {
 		}
 	}
 	return nil
+}
+
+// cmdUp σηκώνει με μία εντολή (`rakos up`) τον background watcher και το Graph UI για το ενεργό workspace.
+func (a *App) cmdUp(ctx context.Context, dbPath string, args []string) error {
+	fs := flag.NewFlagSet("up", flag.ContinueOnError)
+	fs.SetOutput(a.Err)
+	port := fs.Int("port", 8484, "listen port for the local Graph UI")
+	uiPortAlias := fs.Int("ui-port", 0, "alias for --port")
+	noUI := fs.Bool("no-ui", false, "start only the background watcher without the Graph UI")
+	openBrowser := fs.Bool("open", false, "open the Graph UI in the default browser once ready")
+	autoAttach := fs.Bool("auto-attach", false, "automatically attach files dropped into loot/ or exploits/")
+	settle := fs.Duration("settle", 750*time.Millisecond, "file write settle/debounce window")
+	if err := fs.Parse(reorderFlagsFirst(args)); err != nil {
+		return err
+	}
+
+	effPort := *port
+	if *uiPortAlias > 0 {
+		effPort = *uiPortAlias
+	}
+	wantUI := !*noUI
+
+	if strings.TrimSpace(dbPath) == "" {
+		dbPath = "engagement.db"
+	}
+	absDB, err := filepath.Abs(dbPath)
+	if err != nil {
+		absDB = filepath.Clean(dbPath)
+	}
+
+	// Διασφάλιση ότι η βάση υπάρχει και είναι αρχικοποιημένη πριν ξεκινήσει ο daemon.
+	st, _, err := openEngine(absDB)
+	if err != nil {
+		return err
+	}
+	_ = st.Close()
+
+	watchDir := filepath.Dir(absDB)
+	if fs.NArg() > 0 {
+		watchDir = fs.Arg(0)
+	}
+	info, err := os.Stat(watchDir)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("%q is not a directory", watchDir)
+	}
+
+	// Αν τρέχει ήδη watcher χωρίς UI ενώ το `rakos up` ζητάει UI, κάνουμε γρήγορο restart με ενεργό UI.
+	if existing, alive := ReadWatchDaemonState(absDB); alive && existing != nil {
+		if wantUI && strings.TrimSpace(existing.UIAddr) == "" {
+			_ = a.stopWatchDaemon(absDB)
+		} else {
+			fmt.Fprintf(a.Out, "Rakos Live Workspace is already up [PID %d]\n  Watching : %s\n", existing.PID, existing.WatchDir)
+			if existing.UIAddr != "" {
+				fmt.Fprintf(a.Out, "  Graph UI : http://%s\n", existing.UIAddr)
+				if *openBrowser {
+					launchBrowser("http://" + existing.UIAddr)
+				}
+			}
+			return nil
+		}
+	}
+
+	if err := a.startWatchDaemon(absDB, watchDir, *settle, wantUI, effPort, *autoAttach, ""); err != nil {
+		return err
+	}
+
+	if wantUI && *openBrowser {
+		uiAddr := fmt.Sprintf("127.0.0.1:%d", effPort)
+		deadline := time.Now().Add(1500 * time.Millisecond)
+		for time.Now().Before(deadline) {
+			if ctx.Err() != nil || probeUIHealth(uiAddr) {
+				break
+			}
+			time.Sleep(80 * time.Millisecond)
+		}
+		launchBrowser("http://" + uiAddr)
+	}
+	return nil
+}
+
+// cmdDown τερματίζει καθαρά τον background watcher και το Graph UI του ενεργού workspace (`rakos down`).
+func (a *App) cmdDown(dbPath string, args []string) error {
+	fs := flag.NewFlagSet("down", flag.ContinueOnError)
+	fs.SetOutput(a.Err)
+	if err := fs.Parse(reorderFlagsFirst(args)); err != nil {
+		return err
+	}
+	return a.stopWatchDaemon(dbPath)
 }
